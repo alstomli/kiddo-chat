@@ -9,7 +9,7 @@ const name = 'qwen-chat-test-' + randomBytes(4).toString('hex');
 const base = 'http://127.0.0.1:3002';
 const token = 'integration-test-token-' + 'x'.repeat(40);
 const fixturePython = process.env.CHAT_TEST_FIXTURE_PYTHON;
-const fixtureRoot = resolve(root, process.env.CHAT_TEST_FIXTURE_ROOT ?? '../llm-inference-server');
+const fixtureRoot = resolve(root, process.env.CHAT_TEST_FIXTURE_ROOT ?? '../inference');
 const imageInput = process.env.CHAT_TEST_IMAGE_INPUT === 'true';
 const imageGateway = 'http://127.0.0.1:18001';
 const password = randomBytes(24).toString('hex');
