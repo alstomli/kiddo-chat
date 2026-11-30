@@ -1,14 +1,13 @@
-# Issue tracker: GitHub (hub for the Qwen chat stack)
+# Issue tracker: GitHub
 
-Issues and specs for **all four repos** of the Qwen chat stack live as GitHub issues in **this repo**, `alstomli/llm-inference-server`. The other repos (`qwen-chat`, `llm-prometheus`, `llm-grafana`) do not use their own Issues; their `docs/agents/issue-tracker.md` points here. Use the `gh` CLI for all operations.
+Issues and specs for Kiddo Chat live as GitHub issues in this repo, `alstomli/kiddo-chat`. Use the `gh` CLI for all operations.
 
-## Cross-repo conventions
+## Ticket conventions
 
-- **One spec, one issue here.** A feature that spans repos gets a single spec issue in this repo. Its tickets are sub-issues of that spec.
-- **Every ticket names its repo** with exactly one label: `repo:llm-inference-server`, `repo:qwen-chat`, `repo:llm-prometheus` or `repo:llm-grafana`. The code for a ticket goes in a branch and PR in that repo.
-- **Blocking edges may cross repos.** All tickets live here, so a `qwen-chat` ticket can be blocked by an `llm-inference-server` ticket using native dependencies (see **Blocking**).
-- **PRs close tickets by full reference.** A PR in another repo uses `Closes alstomli/llm-inference-server#<n>`. A PR in this repo can use `Closes #<n>`.
-- When working in another repo's checkout, pass `--repo alstomli/llm-inference-server` to every `gh issue` command.
+- **One spec, one issue.** A feature that touches several folders gets a single spec issue. Its tickets are sub-issues of that spec.
+- **Every ticket names its folder** with exactly one label: `area:inference`, `area:chat`, `area:prometheus` or `area:grafana`.
+- **Blocking edges may cross areas.** A `chat/` ticket can be blocked by an `inference/` ticket using native dependencies (see **Blocking**).
+- **PRs close tickets with `Closes #<n>`.**
 
 ## Conventions
 
@@ -19,7 +18,7 @@ Issues and specs for **all four repos** of the Qwen chat stack live as GitHub is
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: `gh issue close <number> --comment "..."`
-- **Blocking**: GitHub's native issue dependencies. Add an edge with `gh api --method POST repos/alstomli/llm-inference-server/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`, where `<blocker-db-id>` is the blocker's numeric database id (`gh api repos/alstomli/llm-inference-server/issues/<n> --jq .id`), not its `#number`. Where dependencies aren't available, put a `Blocked by: #<n>, #<n>` line at the top of the child body. A ticket is unblocked when every blocker is closed.
+- **Blocking**: GitHub's native issue dependencies. Add an edge with `gh api --method POST repos/alstomli/kiddo-chat/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`, where `<blocker-db-id>` is the blocker's numeric database id (`gh api repos/alstomli/kiddo-chat/issues/<n> --jq .id`), not its `#number`. Where dependencies aren't available, put a `Blocked by: #<n>, #<n>` line at the top of the child body. A ticket is unblocked when every blocker is closed.
 
 ## Pull requests as a triage surface
 
@@ -27,11 +26,11 @@ Issues and specs for **all four repos** of the Qwen chat stack live as GitHub is
 
 ## When a skill says "publish to the issue tracker"
 
-Create a GitHub issue in `alstomli/llm-inference-server`, with the right `repo:*` label for tickets.
+Create a GitHub issue in `alstomli/kiddo-chat`, with the right `area:*` label for tickets.
 
 ## When a skill says "fetch the relevant ticket"
 
-Read it as in **Read an issue** above (with `--repo alstomli/llm-inference-server` outside this checkout).
+Read it as in **Read an issue** above.
 
 ## Wayfinding operations
 
