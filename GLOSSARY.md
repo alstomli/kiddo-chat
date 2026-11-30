@@ -20,7 +20,6 @@ _Avoid_: server, backend
 
 **Monitoring**:
 Prometheus and Grafana together, watching the Pods.
-_Avoid_: metrics stack, observability
 
 
 ### Models

@@ -30,14 +30,14 @@ def main():
     args.user_id = args.user_id.lower()
     if not 1 <= args.read_timeout <= 900:
         parser.error('read-timeout must be between 1 and 900 seconds')
-    local_env = ROOT.parent / 'qwen-chat/.env.local'
+    local_env = ROOT.parent / 'chat/.env.local'
     values = dict(line.split('=', 1) for line in local_env.read_text().splitlines() if '=' in line and not line.startswith('#')) if local_env.exists() else {}
     settings, alias, web_models = PROFILES[args.profile]
     args.expected_model = args.expected_model or alias
     token = os.environ.get(settings + '_CHAT_TOKEN') or values.get(settings + '_CHAT_TOKEN')
     base = os.environ.get(settings + '_CHAT_URL') or values.get(settings + '_CHAT_URL')
     if not token or not base:
-        parser.error(f'Set {settings}_CHAT_URL and {settings}_CHAT_TOKEN or configure qwen-chat/.env.local')
+        parser.error(f'Set {settings}_CHAT_URL and {settings}_CHAT_TOKEN or configure chat/.env.local')
     base = base.rstrip('/')
     deadline = time.monotonic() + args.wait
 

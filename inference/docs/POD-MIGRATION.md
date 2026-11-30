@@ -25,7 +25,7 @@ Use this when a profile (`bf16` or `4bit`) moves to another Pod: its machine is 
 | --- | --- | --- |
 | This repo, GitHub environment `prod` | `RUNPOD_BF16_POD_ID` or `RUNPOD_4BIT_POD_ID` | `<new-pod>` (`gh variable set <name> -e prod -b <new-pod>`) |
 | Vercel project `qwen-chat`, **Production**, and **Preview** where it has a binding | `RUNPOD_BF16_CHAT_URL` or `RUNPOD_4BIT_CHAT_URL` | `https://<new-pod>-8001.proxy.runpod.net` |
-| Local `qwen-chat/.env.local` | the same chat URL | the same value |
+| Local `chat/.env.local` | the same chat URL | the same value |
 | Railway project `easygoing-heart`, service `prometheus` | `RUNPOD_BF16_POD_ID` or `RUNPOD_4BIT_POD_ID` | `<new-pod>`, then deploy the service |
 | This repo | `deployments/qwen-<profile>/CURRENT.md` | the new Pod, plus a migration note |
 
@@ -33,12 +33,12 @@ Notes per row:
 
 - **Vercel:** each environment holds its own variables, so check Production and Preview separately. The chat token (`RUNPOD_<PROFILE>_CHAT_TOKEN`) changes only when the token file changed; the user enters it. A settings change reaches the site only after a Production redeploy, and Vercel asks the user for an emailed code to redeploy.
 - **Railway:** these variables share their names with the `prod` ones but are set separately. The value is the bare Pod ID; startup adds `-8889.proxy.runpod.net` and the `profile` label, and refuses a hostname or URL. Change only the moved profile's ID and keep the other one set: with only one ID set, Prometheus stops scraping the other profile. A variable change is staged until the service is deployed.
-- **`CURRENT.md`:** one branch and one PR in this repo. `llm-prometheus`, `llm-grafana` and the live Grafana dashboard need no change.
+- **`CURRENT.md`:** one branch and one PR in this repo. `prometheus/`, `grafana/` and the live Grafana dashboard need no change.
 
 ## Verify
 
-- Prometheus lists `<new-pod>-8889.proxy.runpod.net` with the moved profile's `profile` label and health `up`: read `/api/v1/targets` through Grafana's data source proxy (`/api/datasources/proxy/uid/prometheus/api/v1/targets`, on the site named by `BASE` in `llm-grafana/scripts/check-deployment.py`, with the login in `llm-grafana/.secrets/railway-grafana.env`). The other profile's target is still listed; it is down if its Pod is stopped.
-- The Grafana deployment check passes for the moved profile, run in `llm-grafana`:
+- Prometheus lists `<new-pod>-8889.proxy.runpod.net` with the moved profile's `profile` label and health `up`: read `/api/v1/targets` through Grafana's data source proxy (`/api/datasources/proxy/uid/prometheus/api/v1/targets`, on the site named by `BASE` in `grafana/scripts/check-deployment.py`, with the login in `grafana/.secrets/railway-grafana.env`). The other profile's target is still listed; it is down if its Pod is stopped.
+- The Grafana deployment check passes for the moved profile, run in `grafana/`:
 
   ```bash
   python scripts/check-deployment.py --profile <bf16|4bit>
