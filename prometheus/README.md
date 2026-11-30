@@ -78,7 +78,7 @@ retain the matching token on the Pod's persistent volume.
 
 ## Build
 
-From this repository root:
+From this folder:
 
 ```sh
 docker buildx build --platform linux/amd64 --load -t zihan000/llm-prometheus:local .
@@ -95,7 +95,7 @@ the running service or its persistent metrics history.
   `RUNPOD_BF16_POD_ID=<bf16-pod-id>`. Both targets are in the existing `vllm` job.
   Keep both set: a profile without a Pod ID is not scraped, and with neither set
   Prometheus does not start. Each profile's current Pod is recorded only in the
-  current-runtime records of `llm-inference-server`.
+  current-runtime records under `inference/deployments`.
 - `RUNPOD_METRICS_TOKEN` must match each Pod's `/workspace/monitoring/metrics-token`;
   both Pods use the same token. A Pod whose relay is not running (stopped Pod or
   `METRICS_ENABLED` off) shows as down without affecting the other target.
@@ -107,8 +107,8 @@ the running service or its persistent metrics history.
 - Health path `/-/ready`, one replica, serverless sleeping disabled.
 - Existing ceilings: 0.5 vCPU and 0.5 GB RAM. They are resource limits, not a bill cap.
 
-Cloud end-to-end verification lives in the Grafana repository:
-`python ../llm-grafana/scripts/check-deployment.py`. Keep Prometheus private.
+Cloud end-to-end verification lives in the sibling `grafana/` folder:
+`python ../grafana/scripts/check-deployment.py`. Keep Prometheus private.
 
 ### Startup script
 
@@ -134,7 +134,7 @@ Git that reads the Pod IDs, and redeploy. Keep `/prometheus` attached to retain 
 When a profile moves to a new Pod, replace only that profile's
 `RUNPOD_4BIT_POD_ID` or `RUNPOD_BF16_POD_ID` on the existing Railway Prometheus
 service and redeploy. Keep the bearer token, startup script, image,
-resource/retention settings and `/prometheus` volume. No change in this repository
+resource/retention settings and `/prometheus` volume. No change in this folder
 is needed.
 
 The new Pod produces a new `instance` label with the same `profile` label, while

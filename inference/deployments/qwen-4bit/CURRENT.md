@@ -10,7 +10,7 @@ Accepted **November 20, 2026** on its own Pod (`kdm8qghqezo72e`, since replaced;
 | Volume | global network volume `melodic_lavender_mandrill` at `/workspace` |
 | Release | `0.22.0`, built from [`611fcaf`](https://github.com/alstomli/llm-inference-server/commit/611fcaf5669ddcdd21fd547bf18e03a93e11d219) by the [release run](https://github.com/alstomli/llm-inference-server/actions/runs/44677730887) |
 | Image | `zihan000/qwen-inference@sha256:76d381db56d038f79745f5f36a6f1a2cbaae3d66e922be6a75a4ca8e2c23ec06` |
-| Checkpoint | `RedHatAI/Qwen3.8-27B-INT4` at `71dface38d4cbfa34121f1d446d4a0fa1025f13c`, compressed-tensors W4A16 with vision tower ([ADR 0001](../../docs/adr/0001-int4-w4a16-for-4bit-profile.md)) |
+| Checkpoint | `RedHatAI/Qwen3.8-27B-INT4` at `71dface38d4cbfa34121f1d446d4a0fa1025f13c`, compressed-tensors W4A16 with vision tower ([ADR 0009](../../../docs/adr/0009-int4-w4a16-for-4bit-profile.md)) |
 | `MODEL_PROFILE` / alias | `4bit` / `qwen-4bit`, no adapter |
 | `MAX_NUM_SEQS` | 6 |
 | Gateway active / waiting | 6 / 18 (derived from `MAX_NUM_SEQS`) |

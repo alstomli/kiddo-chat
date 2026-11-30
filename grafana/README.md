@@ -18,7 +18,7 @@ Idle percentiles and missing measurements remain **No data**. No prompts, user
 UUIDs or job IDs are metric labels. A ready/GPU chart complements the backend's
 BF16/no-offload validation; charts alone do not prove dtype or tensor placement.
 
-The companion Prometheus repository owns eight alert rules and threshold tests,
+The companion `prometheus/` folder owns eight alert rules and threshold tests,
 including immediate detection of any observed OOM and missing required exporter
 metrics. Live acceptance requires the initialized OOM counter to be zero.
 The alert panel displays pending/firing rules; outbound notifications require
@@ -42,10 +42,9 @@ existing `scripts/check-deployment.py` with current chat instances to verify cha
 monitoring. For rollback, remove/disable the image scrape while retaining chat
 targets and both monitoring volumes; keep the separate image dashboard for history.
 
-Grafana for the personal Qwen chat system. Sibling projects:
-[LLM server](https://github.com/alstomli/llm-inference-server),
-[Prometheus](https://github.com/alstomli/llm-prometheus), and
-[chat frontend](https://github.com/alstomli/qwen-chat).
+Grafana for Kiddo Chat. Sibling folders:
+[Inference](../inference), [Prometheus](../prometheus), and
+[Chat app](../chat).
 
 ## Files
 
@@ -71,7 +70,7 @@ provisions this dashboard from a file: that can overwrite UI edits.
 
 ## Build
 
-From this repository root:
+From this folder:
 
 ```sh
 docker buildx build --platform linux/amd64 --load -t zihan000/llm-grafana:local .
@@ -123,13 +122,13 @@ quantiles, so selecting one Pod does not combine its latency buckets or counters
 with the other Pod. Existing instance labels and historical series are retained.
 The panel IDs, layout, units, and visualization settings are reused.
 
-The monitored Pods are whatever Prometheus scrapes; this repository does not
-list them. The current Pod of each profile is recorded in `llm-inference-server`.
+The monitored Pods are whatever Prometheus scrapes; this folder does not
+list them. The current Pod of each profile is recorded in the current-runtime records under [`inference/deployments`](../inference/deployments).
 
 The live dashboard is backed up before editing and updated in its database using
 the same UID and a version check. No Grafana image redeployment is needed. The
 repository snapshot is the edited live dashboard. The related Prometheus and
-Runpod changes are documented in their sibling repositories.
+Runpod changes are documented in the sibling `prometheus/` and `inference/` folders.
 
 Validate all 24 filters, the scrapes, and GPU health with:
 
@@ -160,7 +159,7 @@ idle/unavailable metrics are not replaced with invented zero values.
 ## Local Docker
 
 Create the shared Docker network once with `docker network create llm-monitoring`
-(skip creation if it already exists). Start Prometheus from its sibling repository
+(skip creation if it already exists). Start Prometheus from the sibling `prometheus/` folder
 first. Copy `.env.example` to `.env`, supply a password, and run
 `docker compose up -d --build` here. Open http://127.0.0.1:3000. Grafana reaches
 `http://prometheus:9090` through the shared Docker network.
