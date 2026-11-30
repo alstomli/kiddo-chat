@@ -6,7 +6,7 @@ Accepted **November 20, 2026** on its own Pod (`kdm8qghqezo72e`, since replaced;
 
 | Item | Value |
 | --- | --- |
-| Pod / GPU | `stfd3sdb8furvq` / NVIDIA RTX PRO 4500 Blackwell (32 GB), 1 GPU, EU-CZ-1 |
+| Pod / GPU | `hdcg60ujvst92a` / NVIDIA RTX PRO 4500 Blackwell (32 GB), 1 GPU, EU-CZ-1 |
 | Volume | global network volume `melodic_lavender_mandrill` at `/workspace` |
 | Release | `0.22.0`, built from [`611fcaf`](https://github.com/alstomli/llm-inference-server/commit/611fcaf5669ddcdd21fd547bf18e03a93e11d219) by the [release run](https://github.com/alstomli/llm-inference-server/actions/runs/44677730887) |
 | Image | `zihan000/qwen-inference@sha256:76d381db56d038f79745f5f36a6f1a2cbaae3d66e922be6a75a4ca8e2c23ec06` |
@@ -61,3 +61,7 @@ Updated with the move: `prod` variable `RUNPOD_4BIT_POD_ID`, the Railway Prometh
 On November 23, 2026 the 4bit workload moved from `8l7n75h7m4tma8` to `stfd3sdb8furvq`. The new Pod has the same GPU type, data center, ports, global network volume, image and settings. It passed the live chat check at 6 active / 18 waiting and the metrics relay check. The acceptance figures above were not re-measured.
 
 Updated with this move: `prod` variable `RUNPOD_4BIT_POD_ID`, the Railway Prometheus `RUNPOD_METRICS_TARGETS` and the live Grafana Pod picker default. The old Pod is stopped, not terminated. The hosted qwen-chat `RUNPOD_4BIT_CHAT_URL` on Vercel Production was also updated; Preview has no 4bit binding.
+
+On November 30, 2026 the 4bit workload moved from `stfd3sdb8furvq` to `hdcg60ujvst92a`. The new Pod passed the metrics relay check and the live chat check at 6 active / 18 waiting with the existing chat and metrics tokens, so its image and settings were not copied again. The GPU, data center and volume in the table above are carried over from the previous Pod and were not re-read from the new one. The acceptance figures above were not re-measured.
+
+Updated with this move: `prod` variable `RUNPOD_4BIT_POD_ID`, the Railway Prometheus `RUNPOD_4BIT_POD_ID` (the new target reports up with the `4bit` profile label, and the `bf16` target is still listed) and the hosted qwen-chat `RUNPOD_4BIT_CHAT_URL` on Vercel Production, followed by a Production redeploy; the live site reports the `4bit` model ready. The Grafana deployment check passes for `4bit`. The old Pod was left as it was, neither stopped nor terminated.
