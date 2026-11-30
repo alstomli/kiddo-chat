@@ -1,12 +1,18 @@
-name: Dashboard checks
+name: Monitoring Grafana checks
 on:
   pull_request:
+    paths:
+      - 'grafana/**'
+      - '.github/workflows/grafana-ci.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: grafana
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: python scripts/test_flux2_dashboard.py

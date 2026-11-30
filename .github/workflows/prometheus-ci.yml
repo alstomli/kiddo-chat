@@ -1,12 +1,18 @@
-name: Prometheus configuration checks
+name: Monitoring Prometheus checks
 on:
   pull_request:
+    paths:
+      - 'prometheus/**'
+      - '.github/workflows/prometheus-ci.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: prometheus
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: |
