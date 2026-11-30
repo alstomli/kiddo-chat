@@ -2,7 +2,7 @@
 
 One image serves two profiles, selected by the Pod's `MODEL_PROFILE`: `bf16`
 (the default, alias `qwen-bf16`) and `4bit` (the 4-bit base, alias `qwen-4bit`; see
-[ADR 0001](docs/adr/0001-int4-w4a16-for-4bit-profile.md)). The launcher and both
+[ADR 0009](../docs/adr/0009-int4-w4a16-for-4bit-profile.md)). The launcher and both
 gateways reject any other profile before model startup.
 
 See the [BF16 image guide](deployments/qwen-bf16/VLLM-IMAGE.md),
@@ -29,7 +29,7 @@ The same script manages one Pod by hand. `set-env --profile <p> <pod> KEY=VALUE.
 
 The workflow asks for the target environment, profile, image digest, and optional web-search action. On `4bit`, the single alias `qwen-4bit` is enabled with `enable-base`; `enable-adapter` is refused because that profile has no adapter. It records the previous configured image, updates the Pod's `image` through Runpod REST API v2 (`api.runpod.io/v2`), plus any explicitly selected web-search settings, waits to observe a service interruption, checks the Runpod-reported image, and runs the authenticated live chat check. Existing Pod settings, including `MAX_NUM_SEQS`, are preserved; concurrency is managed on the Pod rather than through a workflow input. If deployment fails, it attempts to restore the previous image and repeat the checks; the run remains failed even if rollback succeeds. For a manual rollback, use a reviewed compatible image and configuration together; the image-only workflow does not restore capacity settings. A 0.18.0 → 0.17.0 rollback must also restore the two-sequence engine and prior 2/6/20 gateway profile, as explained in the [batch-eight rollback compatibility note](deployments/qwen-bf16/CURRENT.md#prior-dated-state-and-operational-entry-points). Normal deployment and rollback require official image digests. Interruption or cancellation of the runner can prevent automatic rollback; use the recorded previous image and inspect the Pod manually. Set optional environment secret `RUNPOD_METRICS_TOKEN` to check the metrics relay after a successful deployment; this check reports separately and does not trigger rollback. Runpod reset timing, digest support, and recovery must be tested on a non-production Pod before production use; the interruption check can fail closed if the reset is too fast to observe. Deployment causes downtime and may incur GPU charges.
 
-This project packages the BF16 vLLM configuration and a token-protected metrics relay. Prometheus and Grafana run on Railway; an optional local Docker stack remains available. See the separate [Grafana](https://github.com/alstomli/llm-grafana) and [Prometheus](https://github.com/alstomli/llm-prometheus) repositories. The SSH tunnel below describes an alternative that requires an SSH server.
+This project packages the BF16 vLLM configuration and a token-protected metrics relay. Prometheus and Grafana run on Railway; an optional local Docker stack remains available. See the sibling [`grafana/`](../grafana) and [`prometheus/`](../prometheus) folders. The SSH tunnel below describes an alternative that requires an SSH server.
 
 ## What runs where
 
@@ -103,11 +103,11 @@ Test a replacement Pod before retiring the existing Pod. A network volume is tie
 
 ## Chat gateway
 
-See [the chatbot project](https://github.com/alstomli/qwen-chat) for the frontend and later deployment instructions. The Go binary built from `gateway/` exposes only authenticated readiness and streaming chat routes, counts the actual vLLM chat-template tokens before generation, trims old exchanges to fit the context, and admits up to two active requests plus six waiting requests per gateway process, with FIFO promotion among accounts eligible to run. It uses a separate chat token; the metrics token is not reused. Set `CHAT_ENABLED=true`, `CHAT_HOST=0.0.0.0`, `CHAT_PORT=8001`, and retain `/workspace/chat/chat-token` on the persistent volume when deploying. Keep vLLM private, retain the existing monitoring settings, and expose port 8001 only when ready to publish the authenticated gateway. Without `CHAT_ENABLED=true`, existing inference/monitoring behavior is preserved.
+See the [Chat app](../chat) for the frontend and later deployment instructions. The Go binary built from `gateway/` exposes only authenticated readiness and streaming chat routes, counts the actual vLLM chat-template tokens before generation, trims old exchanges to fit the context, and admits up to two active requests plus six waiting requests per gateway process, with FIFO promotion among accounts eligible to run. It uses a separate chat token; the metrics token is not reused. Set `CHAT_ENABLED=true`, `CHAT_HOST=0.0.0.0`, `CHAT_PORT=8001`, and retain `/workspace/chat/chat-token` on the persistent volume when deploying. Keep vLLM private, retain the existing monitoring settings, and expose port 8001 only when ready to publish the authenticated gateway. Without `CHAT_ENABLED=true`, existing inference/monitoring behavior is preserved.
 
 Configure `RUNPOD_BF16_CHAT_URL` and `RUNPOD_BF16_CHAT_TOKEN` (or, for the `4bit`
 profile, `RUNPOD_4BIT_CHAT_URL` and `RUNPOD_4BIT_CHAT_TOKEN`) privately in the
-environment or the sibling chatbot's ignored `.env.local`. The deployment checker
+environment or the Chat app's ignored `chat/.env.local`. The deployment checker
 requires the chosen profile's own bindings and never borrows the other profile's
 or a retired service's:
 
@@ -133,7 +133,7 @@ Authenticated `/health` includes `admission.activeRequests`, `waitingRequests`, 
 
 The private chat contract requires a gateway bearer token followed by one canonical hyphenated UUID in `X-Chat-User-Id`. Uppercase UUIDs normalize to lowercase. The frontend derives this value once from the verified Supabase user and active-session check; inbound browser headers and body identity fields are ignored. Missing or malformed identity returns 400 with `X-Chat-Rejection: user_identity` before reading the body or consuming quota. Health remains bearer-only and advertises `accountQuotaVersion: 1` and `accountQuotasEnforced: true`. Requests rejected before reservation (identity, JSON/schema validation, or admission limits) do not consume quota; accepted requests later cancelled, timed out, or failed, including image decoding/token fitting, do. Account capacity returns 429/`user_capacity`; account rate returns 429/`user_rate_limit`. Only rate rejections include integer `Retry-After` (1–60 seconds), including the existing global `rate_limit` reason.
 
-Account limits can be configured at process startup: `CHAT_USER_MAX_CONCURRENT=1`, `CHAT_USER_MAX_WAITING=1`, and `CHAT_USER_RATE_LIMIT_PER_MINUTE=6`. All must be integers within the corresponding configured global limits; active/rate must be positive and waiting may be zero. Global ceilings remain unchanged. Adapter/base aliases share the same account budget. All state is process-local and lazily pruned on admission/release; run exactly one gateway worker per Pod. Restart clears its rate window and reservations. Separate Pods have independent budgets. See [the quota decision](docs/adr-account-quotas.md).
+Account limits can be configured at process startup: `CHAT_USER_MAX_CONCURRENT=1`, `CHAT_USER_MAX_WAITING=1`, and `CHAT_USER_RATE_LIMIT_PER_MINUTE=6`. All must be integers within the corresponding configured global limits; active/rate must be positive and waiting may be zero. Global ceilings remain unchanged. Adapter/base aliases share the same account budget. All state is process-local and lazily pruned on admission/release; run exactly one gateway worker per Pod. Restart clears its rate window and reservations. Separate Pods have independent budgets. See [the quota decision](../docs/adr/0001-admit-accounts-at-the-gateway-with-frontend-verified-identity.md).
 
 Quota rollout order: deploy this gateway temporarily with explicit `CHAT_REQUIRE_USER_ID=false` only for old callers; missing identities share one bounded legacy account while malformed identities still fail 400. Then deploy the matching frontend that forwards verified identity. Its chat/status routes fail 503 unless health confirms version 1 **and enforcement true**, so hold frontend traffic activation until the BF16 gateway is restarted with `CHAT_REQUIRE_USER_ID=true` (the default) and verified. This sequence can produce temporary 503 during the transition; compatibility is not a frontend bypass. Re-enable traffic only after strict health and an authenticated streamed request succeed for the BF16 Pod. Normal rollback retains strict enforcement with a compatible frontend, or disables chat. Reverting to an old frontend plus temporary gateway compatibility is an explicit operator security tradeoff, not the default rollback; never silently disable enforcement.
 
@@ -155,17 +155,17 @@ For a public HTTP endpoint, configure `VLLM_HOST=0.0.0.0` and a strong `VLLM_API
 
 ## Monitoring
 
-This repository contains the metrics **relay**, not Grafana or Prometheus.
+This folder contains the metrics **relay**, not Grafana or Prometheus.
 The relay runs with vLLM on the Pod and combines model metrics with GPU readings.
 It requires the bearer token saved at `/workspace/monitoring/metrics-token` and
 exposes `/metrics` through its configured HTTP port (8889 on BF16). While vLLM loads, authenticated scrapes
 return 503. The collector retries automatically.
 
-Deploy or run the monitoring services from their own repositories:
+Deploy or run the monitoring services from their own folders:
 
-- [llm-grafana](https://github.com/alstomli/llm-grafana): dashboard, UI editing,
+- [`grafana/`](../grafana): dashboard, UI editing,
   JSON snapshots, Grafana image, and end-to-end cloud monitoring checks.
-- [llm-prometheus](https://github.com/alstomli/llm-prometheus): scrape target,
+- [`prometheus/`](../prometheus): scrape target,
   retention settings, collector image, and local collector checks.
 
 Set `RUNPOD_METRICS_URL` explicitly to the relay origin you are checking; the
@@ -174,7 +174,7 @@ follow the [Pod migration runbook](docs/POD-MIGRATION.md), which lists every
 setting that names a Pod. Retain the monitoring token privately
 in `RUNPOD_METRICS_TOKEN` or the ignored `.secrets/metrics-token` file.
 
-Collector health checks live in the sibling Prometheus repository. Unit checks are `python scripts/test_metrics_relay.py`;
+Collector health checks live in the sibling [`prometheus/`](../prometheus) folder. Unit checks are `python scripts/test_metrics_relay.py`;
 the chat and startup tests remain under `scripts/` and run in the inference image.
 
 ## Known baseline limitations

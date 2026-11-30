@@ -1,8 +1,27 @@
-# LLM Inference Server
+# Kiddo Chat
 
-Self-hosted Qwen3.8-27B chat serving on RunPod, kept as a learning project. One codebase serves the model in more than one precision so cost and quality can be traded against each other.
+A personal chat product with self-hosted Qwen3.8-27B serving on RunPod, kept as a learning project. People use the Chat app, which talks to Inference, and Monitoring watches the serving side. One codebase serves the model in more than one precision so cost and quality can be traded against each other.
 
 ## Language
+
+### Product
+
+**Kiddo Chat**:
+The whole product: the Chat app, Inference and Monitoring together.
+_Avoid_: Qwen chat stack, hub, Qwen Chat
+
+**Chat app**:
+The web app people use to hold conversations.
+_Avoid_: frontend, qwen-chat
+
+**Inference**:
+Model serving on the Pods, including the gateway that fronts them.
+_Avoid_: server, backend
+
+**Monitoring**:
+Prometheus and Grafana together, watching the Pods.
+_Avoid_: metrics stack, observability
+
 
 ### Models
 
