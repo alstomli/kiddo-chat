@@ -3,7 +3,7 @@ on:
   pull_request:
     paths:
       - 'inference/**'
-      - '.github/workflows/ci.yml'
+      - '.github/workflows/inference-ci.yml'
   workflow_dispatch:
 permissions:
   contents: read

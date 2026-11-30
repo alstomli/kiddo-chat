@@ -1,0 +1,8 @@
+.worktrees/
+.tools/
+images-in-chat/
+.secrets/
+.env
+.env.*
+!.env.example
+.claude/worktrees/

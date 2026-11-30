@@ -53,8 +53,8 @@ rendered runtime config. POSIX CI verifies credential-file permissions; Windows
 can exercise rendering with Git Bash but does not assert POSIX permission bits.
 
 Collects and stores inference and GPU metrics from the token-protected relay in
-[llm-inference-server](https://github.com/alstomli/llm-inference-server).
-[llm-grafana](https://github.com/alstomli/llm-grafana) queries these metrics.
+[`inference/`](../inference).
+[`grafana/`](../grafana) queries these metrics.
 
 ## Files and behavior
 

@@ -82,7 +82,7 @@ replace that published image or change the running service.
 
 ## Railway
 
-Run alongside `llm-prometheus` in the same Railway project/environment:
+Run alongside the Prometheus service from `prometheus/` in the same Railway project/environment:
 
 - Service name `grafana`, port `3000`, volume `/var/lib/grafana`.
 - `PORT=3000`, `GF_SERVER_HTTP_PORT=3000`.
