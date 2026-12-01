@@ -60,9 +60,8 @@ backups are ignored by Git and excluded from image builds.
 
 ## Choose a Runpod Pod
 
-The existing `inference-baseline` dashboard retains its 24 panels and has two
-variables. **Profile** (`profile`) offers `4bit` and `bf16` and opens on `4bit`.
-**Pod** (`pod`) lists only the selected profile's Pods, the most recently scraped
+The existing `inference-baseline` dashboard retains its 24 panels and has one
+variable. **Pod** (`pod`) lists only the 4-bit Pods (`profile="4bit"`), the most recently scraped
 first, by querying the latest `up` sample time of each instance in the selected
 time range. It uses named regex captures to display the Pod ID
 while retaining the full instance hostname as its value. Selection is single-Pod
@@ -81,7 +80,7 @@ with the other Pod. Existing instance labels and historical series are retained.
 The panel IDs, layout, units, and visualization settings are reused.
 
 The monitored Pods are whatever Prometheus scrapes; this folder does not
-list them. The current Pod of each profile is recorded in the current-runtime records under [`inference/deployments`](../inference/deployments).
+list them. The current Pod is recorded in the current-runtime record under [`inference/deployments`](../inference/deployments).
 
 The live dashboard is backed up before editing and updated in its database using
 the same UID and a version check. No Grafana image redeployment is needed. The
@@ -94,18 +93,12 @@ Validate all 24 filters, the scrapes, and GPU health with:
 python scripts/check-deployment.py
 ```
 
-This requires every vLLM target to be up. When a profile is stopped on purpose,
-name only the profiles that must be up (repeat `--profile` for more than one):
+This requires every 4-bit vLLM target to be up, and fails if there is none. Add
+`--expected-instance` once per Pod to also require that the checked targets are
+exactly those hostnames:
 
 ```sh
-python scripts/check-deployment.py --profile 4bit
-```
-
-A named profile with no target fails. Add `--expected-instance` once per Pod to
-also require that the checked targets are exactly those hostnames:
-
-```sh
-python scripts/check-deployment.py --profile 4bit \
+python scripts/check-deployment.py \
   --expected-instance your4bitpodid-8889.proxy.runpod.net
 ```
 
