@@ -7,7 +7,7 @@ import { retainDiagnostics, type DiagnosticRecord } from "../src/lib/diagnostics
 import { consumeCompletion } from "../src/lib/protocol";
 import { validatedWebStream } from "../src/lib/web-search";
 const id = "a".repeat(32), encoder = new TextEncoder();
-const request = (text: string): TraceEntry => ({phase:"Planning 1",kind:"request",payload:{sent:{model:"synthetic",messages:[{role:"system",content:"synthetic instructions"},{role:"user",content:text},{role:"assistant",content:null,tool_calls:[{id:"call1",type:"function",function:{name:"search_web",arguments:'{"query":"synthetic"}'}}]},{role:"tool",content:"synthetic evidence"}],max_tokens:2048,temperature:0.7,stream:false},effective:{useAdapter:false,settings:{outputTokens:7680},reuseCachedPrefixes:true}}});
+const request = (text: string): TraceEntry => ({phase:"Planning 1",kind:"request",payload:{sent:{model:"synthetic",messages:[{role:"system",content:"synthetic instructions"},{role:"user",content:text},{role:"assistant",content:null,tool_calls:[{id:"call1",type:"function",function:{name:"search_web",arguments:'{"query":"synthetic"}'}}]},{role:"tool",content:"synthetic evidence"}],max_tokens:2048,temperature:0.7,stream:false},effective:{settings:{outputTokens:7680},reuseCachedPrefixes:true}}});
 function frames(record: TraceEntry, start = 1) {
   const raw = JSON.stringify(record); const chunks: string[] = []; let pending="",size=0;
   for (const c of raw) { const n=encoder.encode(c).length;if(size+n>4096){chunks.push(pending);pending="";size=0}pending+=c;size+=n; }if(pending)chunks.push(pending);
@@ -52,7 +52,6 @@ test("trace retention clears evicted partial text and never enters summary CSV o
   const records=Array.from({length:9},(_,i)=>buildInvalidRecord<DiagnosticRecord>({id:String(i),trace:{version:1,requestId:id,records:[request("private sentinel")],partial:"private partial",bytes:10,complete:false,reason:"incomplete"}}));
   const kept=retainDiagnostics(records);assert.equal(kept[0].trace?.evicted,true);assert.deepEqual(kept[0].trace?.records,[]);assert.equal(kept[0].trace?.partial,undefined);
   const workspace=readFileSync(new URL("../src/components/chat-workspace.tsx",import.meta.url),"utf8");
-  assert.match(workspace,/useState\(false\);\s*const \[streamingChats/);assert.match(workspace,/active.useAdapter \?\? false/);assert.match(workspace,/setDraftAdapter\(false\)/);
   assert.doesNotMatch(workspace,/localStorage\.setItem\([^\n]*diagnosticRecords/);
 });
 test("web validator drains coalesced complete frames before applying pending frame cap",async()=>{

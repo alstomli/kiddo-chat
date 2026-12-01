@@ -41,7 +41,7 @@ async function admissionIs(active, waiting) {
 function startFixture(modelPort, port, vision = false) {
   const fixture = spawn(fixturePython, [resolve(fixtureRoot, 'scripts/chat_test_fixture.py')], {
     stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CHAT_DIAGNOSTICS_ENABLED: 'true',
-      CHAT_FIXTURE_MODEL_PORT: modelPort, CHAT_FIXTURE_PORT: port, CHAT_FIXTURE_IMAGE_INPUT: String(vision), CHAT_FIXTURE_ADAPTER: 'true' },
+      CHAT_FIXTURE_MODEL_PORT: modelPort, CHAT_FIXTURE_PORT: port, CHAT_FIXTURE_IMAGE_INPUT: String(vision) },
   });
   fixtures.push(fixture);
   fixture.stdout.on('data', chunk => logs += chunk); fixture.stderr.on('data', chunk => logs += chunk);
@@ -52,13 +52,13 @@ try {
   if (fixturePython) {
     startFixture('18000', '18001', imageInput);
   } else {
-    const fixture = spawnSync('docker', ['run', '-d', '--rm', '--name', name, '-e', 'CHAT_DIAGNOSTICS_ENABLED=true', '-e', 'CHAT_FIXTURE_ADAPTER=true', '-p', '127.0.0.1:18001:8001', '--entrypoint', 'python3', '--mount', `type=bind,source=${resolve(fixtureRoot, 'scripts')},target=/tests,readonly`, 'zihan000/qwen-inference:chat-dev', '/tests/chat_test_fixture.py'], { encoding: 'utf8' });
+    const fixture = spawnSync('docker', ['run', '-d', '--rm', '--name', name, '-e', 'CHAT_DIAGNOSTICS_ENABLED=true', '-p', '127.0.0.1:18001:8001', '--entrypoint', 'python3', '--mount', `type=bind,source=${resolve(fixtureRoot, 'scripts')},target=/tests,readonly`, 'zihan000/qwen-inference:chat-dev', '/tests/chat_test_fixture.py'], { encoding: 'utf8' });
     assert.equal(fixture.status, 0, fixture.stderr);
   }
   await waitFor('http://127.0.0.1:18001/health', { Authorization: 'Bearer ' + token });
   server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'dev', ...(process.env.CHAT_TEST_WEBPACK === 'true' ? ['--webpack'] : []), '--hostname', '127.0.0.1', '--port', '3002'], {
     cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_ENV: 'development', NEXT_TELEMETRY_DISABLED: '1', CHAT_DIAGNOSTICS_ENABLED: 'true', CHAT_TEST_DIST_DIR: '.next-integration', NEXT_PUBLIC_SUPABASE_URL: authFixture.url, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "fixture-public-key", CHAT_PREVIEW_MODE: 'false',
-      RUNPOD_BF16_CHAT_URL: 'http://127.0.0.1:18001', RUNPOD_BF16_CHAT_TOKEN: token },
+      RUNPOD_4BIT_CHAT_URL: 'http://127.0.0.1:18001', RUNPOD_4BIT_CHAT_TOKEN: token },
   });
   server.stdout.on('data', chunk => logs += chunk); server.stderr.on('data', chunk => logs += chunk);
   await waitFor(base);

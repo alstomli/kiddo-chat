@@ -8,11 +8,11 @@ import { completedHistory, parseConversations } from "../src/lib/storage";
 const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jgZkAAAAASUVORK5CYII=";
 const prompt = { role: "user", content: "Describe this image." } as const;
 
-test("image input is a bounded inline image on the newest 4-bit or BF16 base prompt", () => {
-  const request = { model: "bf16", useAdapter: false, messages: [prompt], image };
+test("image input is a bounded inline image on the newest 4-bit prompt", () => {
+  const request = { messages: [prompt], image };
   assert.equal(validateInput(request).image, image);
-  assert.equal(validateInput({ ...request, model: "4bit", useAdapter: undefined }).image, image);
-  assert.throws(() => validateInput({ ...request, useAdapter: true }), /Turn off.*trained adapter.*Advanced settings/);
+  assert.equal(validateInput({ ...request, model: "4bit" }).image, image);
+  assert.throws(() => validateInput({ ...request, useAdapter: false }), /reload the page/i);
   for (const invalid of ["https://example.com/image.png", image.replace("image/png", "image/jpeg"), image + "\n", [image, image]]) {
     assert.throws(() => validateInput({ ...request, image: invalid }), /image/);
   }
@@ -28,15 +28,15 @@ test("image bytes trim only whole text exchanges and attachment metadata stays o
     prompt,
   ];
   const settings = { ...DEFAULT_SETTINGS, requestBytes: 1200 };
-  settings.requestBytes = jsonBytes({ model: "bf16", useAdapter: false, messages, max_tokens: settings.outputTokens,
+  settings.requestBytes = jsonBytes({ messages, max_tokens: settings.outputTokens,
     temperature: 0.7, settings, image, stream: true }) - 1;
-  assert.deepEqual(fitMessages(messages, settings, 0.7, "bf16", false), messages);
-  assert.deepEqual(fitMessages(messages, settings, 0.7, "bf16", false, image), [prompt]);
-  assert.throws(() => validateInput({ model: "bf16", useAdapter: false, messages, settings, image }), /Request byte limit/);
+  assert.deepEqual(fitMessages(messages, settings, 0.7), messages);
+  assert.deepEqual(fitMessages(messages, settings, 0.7, image), [prompt]);
+  assert.throws(() => validateInput({ messages, settings, image }), /Request byte limit/);
 
-  const [stored] = parseConversations(JSON.stringify([{ id: "chat", title: "Image prompt", updatedAt: 1, messages: [
+  const [stored] = parseConversations(JSON.stringify([{ id: "chat", title: "Image prompt", updatedAt: 1, model: "4bit", messages: [
     { id: "user", ...prompt, imageName: "Screenshot.png" },
-    { id: "reply", role: "assistant", content: "An image description." },
+    { id: "reply", role: "assistant", content: "An image description.", model: "4bit" },
   ] }]));
   assert.equal(stored.messages[0].imageName, "Screenshot.png");
   assert.deepEqual(completedHistory(stored.messages), [prompt, { role: "assistant", content: "An image description." }]);

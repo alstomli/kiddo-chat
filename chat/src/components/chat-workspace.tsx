@@ -9,11 +9,11 @@ import { DIAGNOSTICS_HEADER, parseDiagnosticHeader, retainDiagnostics, type Brow
 import { AnswerPaint } from "@/components/answer-paint";
 import { ModelSettingsPanel } from "@/components/model-settings-panel";
 import { citationPlugin, WebSources } from "@/components/web-sources";
-import { DEFAULT_SETTINGS, SETTINGS_MAX, SETTINGS_KEY, MODEL_SETTINGS_KEY, parseModelSettings, fitMessages, jsonBytes, type ModelSettings } from "@/lib/chat-settings";
-import { adapterForAccess, settingsForAccess } from "@/lib/settings-access";
+import { DEFAULT_SETTINGS, SETTINGS_MAX, SETTINGS_KEY, MODEL_SETTINGS_KEY, parseModelSettings, storedModelSettings, fitMessages, jsonBytes, type ChatSettings } from "@/lib/chat-settings";
+import { settingsForAccess } from "@/lib/settings-access";
 import { consumeCompletion } from "@/lib/protocol";
-import { WEB_SEARCH_HEADER, WEB_SEARCH_UNAVAILABLE, parseWebMetadata, webSearchForProfile, type WebStatus } from "@/lib/web-search";
-import { IMAGE_ACCEPTED_HEADER, IMAGE_ADAPTER_ERROR, validateImageInput } from "@/lib/image-input";
+import { WEB_SEARCH_HEADER, WEB_SEARCH_UNAVAILABLE, parseWebMetadata, webSearchUsable, type WebStatus } from "@/lib/web-search";
+import { IMAGE_ACCEPTED_HEADER, validateImageInput } from "@/lib/image-input";
 import { prepareImage, type ImageAttachment } from "@/lib/prepare-image";
 import { completedHistory, parseConversations, STORAGE_KEY, type Conversation, type Message } from "@/lib/storage";
 import { exportHistory, HISTORY_NOTICE_KEY, type SaveState } from "@/lib/cloud-history";
@@ -21,10 +21,9 @@ import { useCloudHistory } from "@/lib/use-cloud-history";
 
 import { browserAuth } from "@/lib/supabase/browser";
 import { accountStorageKey } from "@/lib/account-storage";
-import { DEFAULT_MODEL, UNTAGGED_MODEL, hasAdapter, modelInfo, perModel, answerModelLabel, type ModelId } from "@/lib/models";
+import { MODEL } from "@/lib/models";
 import { removeGeneratedImagesFromBrowser } from "@/lib/image-cleanup";
-import { ModelPicker } from "@/components/model-picker";
-import { allModelStatusRequests, initialModelConnections, updateModelConnection } from "@/lib/model-status";
+import { initialConnection, statusRequests as connectionStatusRequests, updateConnection } from "@/lib/model-status";
 const starters = [
   { icon: Feather, label: "Find the right words", text: "Help me write a thoughtful email to reconnect with an old colleague. Keep it warm and natural.", caption: "A first draft, a fresh perspective" },
   { icon: Compass, label: "Make sense of something", text: "Explain how large language models work, using a simple everyday analogy.", caption: "Turn a big idea into a clear one" },
@@ -56,13 +55,11 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
   const sentImages = useRef(new Map<string, { chatId: string; attachment: ImageAttachment }>());
   const savedDrafts = useRef(new Map<string | null, { text: string; attachment: ImageAttachment | null; retryId: string | null }>());
   const [sidebar, setSidebar] = useState(false); const [settings, setSettings] = useState(false); const [deleting, setDeleting] = useState<string | null>(null);
-  const [connections, setConnections] = useState(initialModelConnections);
-  const statusRequests = useRef<ReturnType<typeof allModelStatusRequests> | null>(null);
-  const [draftModel, setDraftModel] = useState<ModelId>(DEFAULT_MODEL);
-  const [draftAdapter, setDraftAdapter] = useState(false);
+  const [connection, setConnection] = useState(initialConnection);
+  const statusRequests = useRef<ReturnType<typeof connectionStatusRequests> | null>(null);
   const [streamingChats, setStreamingChats] = useState<Set<string>>(() => new Set());
-  const [toast, setToast] = useState(""); const [preferences, setPreferences] = useState<ModelSettings>(() => perModel(() => ({ ...DEFAULT_SETTINGS }))); const [temperature, setTemperature] = useState(0.7);
-  const [diagnosticsEnabled, setDiagnosticsEnabled] = useState<Record<ModelId, boolean>>(() => perModel(() => false));
+  const [toast, setToast] = useState(""); const [preferences, setPreferences] = useState<ChatSettings>(() => ({ ...DEFAULT_SETTINGS })); const [temperature, setTemperature] = useState(0.7);
+  const [diagnosticsEnabled, setDiagnosticsEnabled] = useState(false);
   const [diagnosticRecords, setDiagnosticRecords] = useState<DiagnosticRecord[]>([]);
   const diagnosticsById = new Map(diagnosticRecords.map(record => [record.id, record]));
   function patchDiagnostic(id: string, patch: Partial<DiagnosticRecord>) {
@@ -88,32 +85,23 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
   const textarea = useRef<HTMLTextAreaElement>(null); const searchInput = useRef<HTMLInputElement>(null); const bottom = useRef<HTMLDivElement>(null); const scroller = useRef<HTMLDivElement>(null); const follow = useRef(true); const dialog = useRef<HTMLDivElement>(null);
   const active = chats.find(c => c.id === activeId); const messages = active?.messages ?? [];
   const busy = activeId !== null && streamingChats.has(activeId);
-  const selectedModel = active ? active.model ?? UNTAGGED_MODEL : draftModel;
-  const connection = connections[selectedModel];
-  const selectedAdapter = canUseAdvancedSettings ? active ? active.useAdapter ?? false : draftAdapter : false;
-  const adapterAvailable = hasAdapter(selectedModel) && connection.adapterToggleAvailable === true;
-  const effectiveAdapter = adapterForAccess(selectedModel, adapterAvailable ? selectedAdapter : undefined, canUseAdvancedSettings);
-  const selectedLabel = answerModelLabel(selectedModel, effectiveAdapter);
   const preview = connection.mode === "preview";
   const limits = connection.limits ?? SETTINGS_MAX;
-  const effectiveSettings = settingsForAccess(preferences[selectedModel], canUseAdvancedSettings, limits);
+  const effectiveSettings = settingsForAccess(preferences, canUseAdvancedSettings, limits);
   const imageInput = connection.mode === "live" && connection.ready ? connection.imageInput : undefined;
-  const imageUnavailable = !imageInput ? `Image attachments require a connected ${modelInfo(selectedModel).label} gateway with image input enabled.`
-    : hasAdapter(selectedModel) && !canUseAdvancedSettings && !adapterAvailable ? "Reconnect BF16 to a gateway that can verify base model mode before attaching an image."
-    : adapterAvailable && selectedAdapter ? IMAGE_ADAPTER_ERROR : "";
+  const imageUnavailable = !imageInput ? `Image attachments require a connected ${MODEL.label} gateway with image input enabled.` : "";
   const attachmentUnavailable = imageUnavailable;
-  const webAvailable = webSearchForProfile(connection, selectedModel, effectiveAdapter);
+  const webAvailable = webSearchUsable(connection);
   const webUnavailable = attachment ? "Web search is unavailable for image messages." : !webAvailable ? WEB_SEARCH_UNAVAILABLE : "";
 
   useEffect(() => { removeGeneratedImagesFromBrowser(); }, []);
   useEffect(() => {
     if (!authenticated) return;
-    try { const stored = parseConversations(localStorage.getItem(storageKey)); legacyIds.current = new Set(stored.map(chat => chat.id)); setChats(stored); setActiveId(stored[0]?.id ?? null); setDiagnosticRecords([]); setDiagnosticsEnabled(perModel(() => false)); setHistoryNotice(localStorage.getItem(accountStorageKey(HISTORY_NOTICE_KEY, userId)) !== "dismissed"); }
+    try { const stored = parseConversations(localStorage.getItem(storageKey)); legacyIds.current = new Set(stored.map(chat => chat.id)); setChats(stored); setActiveId(stored[0]?.id ?? null); setDiagnosticRecords([]); setDiagnosticsEnabled(false); setHistoryNotice(localStorage.getItem(accountStorageKey(HISTORY_NOTICE_KEY, userId)) !== "dismissed"); }
     catch { setToast("Your browser couldn't load saved conversations."); }
     try {
       const raw = localStorage.getItem(settingsKey);
-      setPreferences(canUseAdvancedSettings ? parseModelSettings(localStorage.getItem(modelSettingsKey))
-        : perModel(() => ({ ...DEFAULT_SETTINGS })));
+      setPreferences(canUseAdvancedSettings ? parseModelSettings(localStorage.getItem(modelSettingsKey)) : { ...DEFAULT_SETTINGS });
       const temperature = JSON.parse(raw ?? "null")?.temperature;
       if (typeof temperature === "number" && Number.isFinite(temperature) && temperature >= 0 && temperature <= 1.5) setTemperature(temperature);
     } catch { setToast("Your browser couldn't load saved settings."); }
@@ -129,15 +117,15 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
   useEffect(() => {
     if (!loaded || !authenticated) return;
     try {
-      if (canUseAdvancedSettings) localStorage.setItem(modelSettingsKey, JSON.stringify(preferences));
+      if (canUseAdvancedSettings) localStorage.setItem(modelSettingsKey, JSON.stringify(storedModelSettings(preferences)));
       localStorage.setItem(settingsKey, JSON.stringify({ temperature }));
     }
     catch { setToast("Your browser couldn't save settings. They will only apply in this tab."); }
   }, [preferences, temperature, loaded, authenticated, canUseAdvancedSettings]);
   useEffect(() => {
     if (!authenticated || !loaded) return;
-    setConnections(initialModelConnections());
-    const requests = allModelStatusRequests(status => setConnections(current => updateModelConnection(current, status)), () => setAuthenticated(false));
+    setConnection(initialConnection());
+    const requests = connectionStatusRequests(status => setConnection(current => updateConnection(current, status)), () => setAuthenticated(false));
     statusRequests.current = requests;
     void requests.refresh(); const timer = setInterval(() => { void requests.refresh(); }, 30_000);
     return () => { requests.dispose(); clearInterval(timer); if (statusRequests.current === requests) statusRequests.current = null; };
@@ -194,12 +182,7 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
   function newChat() {
     if (!switchConversation(null)) return;
     if (activeId === null && !attachment && !retryImageId) clearDraft();
-    setDraftModel(DEFAULT_MODEL); setDraftAdapter(false); textarea.current?.focus();
-  }
-  function selectModel(model: ModelId) {
-    if (activeId || !connections[model].ready) return;
-    if (attachment) { setAttachment(null); setToast("The image was removed for the model change."); }
-    setDraftModel(model); setDraftAdapter(false);
+    textarea.current?.focus();
   }
   async function chooseImage(file: File) {
     if (attachmentUnavailable || !imageInput) { setToast(attachmentUnavailable); return; }
@@ -207,7 +190,6 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
     setReadingImage(true);
     try {
       const wireWithoutImageData = jsonBytes({
-        model: selectedModel, useAdapter: effectiveAdapter,
         messages: [{ role: "user", content: draft.trim() || " " }],
         max_tokens: effectiveSettings.outputTokens, temperature, settings: effectiveSettings,
         image: "data:image/jpeg;base64,", stream: true,
@@ -221,11 +203,6 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
       if (version === imageRead.current) setReadingImage(false);
     }
   }
-  function selectAdapter(useAdapter: boolean) {
-    if (!canUseAdvancedSettings || (activeId && controllers.current.has(activeId)) || !adapterAvailable || !connection.ready) return;
-    if (activeId) setChats(previous => previous.map(chat => chat.id === activeId ? { ...chat, useAdapter } : chat));
-    else setDraftAdapter(useAdapter);
-  }
   function updateMessage(chatId: string, messageId: string, patch: Partial<Message> | ((m: Message) => Partial<Message>)) {
     setChats(prev => prev.map(chat => chat.id !== chatId ? chat : { ...chat, messages: chat.messages.map(m => m.id === messageId ? { ...m, ...(typeof patch === "function" ? patch(m) : patch) } : m) }));
   }
@@ -234,8 +211,6 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
     text = text.trim(); if (!text || (activeId && controllers.current.has(activeId))) return;
     if (activeId && cloud?.entries.get(activeId)?.loaded === false) { setToast("Load this conversation before adding a message."); return; }
     if (!connection.ready || !connection.limits) { setToast(connection.error ?? "Wait for the server limits to be verified before sending."); return; }
-    if (hasAdapter(selectedModel) && selectedAdapter === false && !adapterAvailable && !preview) { setToast("Adapter selection is unavailable. Reconnect or start a new conversation."); return; }
-    const useAdapter = effectiveAdapter;
     if (text.length > effectiveSettings.inputCharacters) { setToast(`Please shorten your message to ${effectiveSettings.inputCharacters.toLocaleString()} characters or fewer.`); return; }
     const retryIndex = retryId ? messages.findIndex(message => message.id === retryId && message.role === "user") : -1;
     if (retryId && retryIndex < 0) { setToast("This earlier message is unavailable. Cancel the retry to start a new message."); return; }
@@ -248,14 +223,14 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
     }
     const history = retryIndex < 0 ? messages : messages.slice(0, retryIndex);
     const id = activeId ?? uid(); const responseId = uid(); const userId = uid();
-    const pending: Message[] = [...history, { id: userId, role: "user", content: text, imageName: image?.name }, { id: responseId, role: "assistant", content: "", model: selectedModel, useAdapter }];
+    const pending: Message[] = [...history, { id: userId, role: "user", content: text, imageName: image?.name }, { id: responseId, role: "assistant", content: "", model: MODEL.id }];
     const candidates = [...completedHistory(history), { role: "user", content: text }];
     let input;
-    try { input = fitMessages(candidates, effectiveSettings, temperature, selectedModel, useAdapter, image?.dataUrl); }
+    try { input = fitMessages(candidates, effectiveSettings, temperature, image?.dataUrl); }
     catch (error) { setToast(error instanceof Error ? error.message : "Message exceeds your configured limits."); return; }
-    const captureDiagnostic = canUseAdvancedSettings && diagnosticsEnabled[selectedModel] && connection.diagnosticsAvailable === true;
+    const captureDiagnostic = canUseAdvancedSettings && diagnosticsEnabled && connection.diagnosticsAvailable === true;
     if (captureDiagnostic) setDiagnosticRecords(records => [...records.slice(-99), {
-      id: responseId, createdAt: new Date().toISOString(), status: "pending", selectedModel, useAdapter,
+      id: responseId, createdAt: new Date().toISOString(), status: "pending", selectedModel: MODEL.id,
       browserOriginalMessages: candidates.length, browserSentMessages: input.length,
       browserOriginalBytes: jsonBytes(candidates), browserSentBytes: jsonBytes(input),
       outputBudget: effectiveSettings.outputTokens, safetyReserve: effectiveSettings.safetyTokens,
@@ -274,7 +249,7 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
         if (!oldest.done) sentImages.current.delete(oldest.value);
       }
     }
-    setChats(prev => [{ id, model: selectedModel, useAdapter: useAdapter ?? active?.useAdapter, title: active?.title ?? text.slice(0, 48), updatedAt: Date.now(), messages: pending }, ...prev.filter(c => c.id !== id)]);
+    setChats(prev => [{ id, model: MODEL.id, title: active?.title ?? text.slice(0, 48), updatedAt: Date.now(), messages: pending }, ...prev.filter(c => c.id !== id)]);
     setActiveId(id); clearDraft(); setSidebar(false); follow.current = true;
     const abort = new AbortController();
     controllers.current.set(id, abort);
@@ -285,7 +260,7 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
     let responseStarted = false;
     let contentReceived = false;
     try {
-      const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", ...(captureDiagnostic ? { [DIAGNOSTICS_HEADER]: "1" } : {}) }, body: JSON.stringify({ model: selectedModel, useAdapter, messages: input, max_tokens: effectiveSettings.outputTokens, temperature, settings: effectiveSettings, image: image?.dataUrl }), signal: abort.signal });
+      const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", ...(captureDiagnostic ? { [DIAGNOSTICS_HEADER]: "1" } : {}) }, body: JSON.stringify({ messages: input, max_tokens: effectiveSettings.outputTokens, temperature, settings: effectiveSettings, image: image?.dataUrl }), signal: abort.signal });
       const gateway = captureDiagnostic ? parseDiagnosticHeader(response.headers.get(DIAGNOSTICS_HEADER)) : null;
       if (captureDiagnostic) patchDiagnostic(responseId, { gateway });
       if (!response.ok || !response.body) {
@@ -442,7 +417,7 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
       <div className="sidebar-bottom"><div className="history-sync"><div className="private-note"><ShieldCheck size={15}/><span>Cloud history · {cloud?.usage.count ?? 0} / 50 chats</span></div><p>{cloud?.offline ? "Last known usage · " : ""}{((cloud?.usage.bytes ?? 0) / 1_000_000).toFixed(2)} MB / 2 MB <span className="sr-only">({cloud?.usage.bytes ?? 0} of 2,000,000 UTF-8 bytes)</span></p><p role="status">{saveLabel}</p>{hasPending && <button onClick={() => { void cloud?.retry(); }}>Retry sync</button>}{cloud?.offline && !hasPending && <button onClick={() => { void cloud.refresh(); }}>Retry loading history</button>}</div><button className="profile-button" onClick={() => setSettings(true)}><span className="avatar">{email[0]?.toUpperCase()}</span><span><strong>Your workspace</strong><small>{email}</small></span><Settings2 size={17}/></button></div>
     </aside>
     <div className="main-shell">
-      <header className="workspace-header"><div className="workspace-heading"><button className="icon-button mobile-only" onClick={() => setSidebar(true)} aria-label="Open sidebar"><Menu size={20}/></button><span className="header-label">Personal workspace</span><span className="header-slash">/</span>{active ? <span className="workspace-model">{modelInfo(selectedModel).label}</span> : <ModelPicker connections={connections} value={selectedModel} disabled={readingImage} onChange={selectModel}/>}</div><button className={`connection-pill ${connection.mode === "live" && connection.ready ? "online" : preview ? "preview" : "offline"}`} onClick={() => setSettings(true)}><span/>{preview ? "Local preview" : connection.mode === "checking" ? "Connecting" : connection.mode === "unconfigured" ? "Setup needed" : connection.ready ? "Model online" : "Model offline"}<ArrowUpRight size={13}/></button></header>
+      <header className="workspace-header"><div className="workspace-heading"><button className="icon-button mobile-only" onClick={() => setSidebar(true)} aria-label="Open sidebar"><Menu size={20}/></button><span className="header-label">Personal workspace</span><span className="header-slash">/</span><span className="workspace-model">{MODEL.label}</span></div><button className={`connection-pill ${connection.mode === "live" && connection.ready ? "online" : preview ? "preview" : "offline"}`} onClick={() => setSettings(true)}><span/>{preview ? "Local preview" : connection.mode === "checking" ? "Connecting" : connection.mode === "unconfigured" ? "Setup needed" : connection.ready ? "Model online" : "Model offline"}<ArrowUpRight size={13}/></button></header>
       {active && isLocal(active) && <div className="history-local-note" role="status">{(legacyIds.current.has(active.id) ? !legacyDurable : !cloud?.durable) ? "Browser storage is unavailable. This copy is only in this tab; export it now to keep it." : legacyIds.current.has(active.id) ? "This older conversation stays on this browser, including new replies." : activeEntry?.state === "oversized" && !cloud?.durable ? "This chat is too large for cloud history and browser storage is unavailable. Export it now to keep a copy." : activeEntry?.state === "oversized" ? "This chat is too large for cloud history. It’s saved on this browser; export it to keep a copy." : activeEntry?.state === "conflict" ? "This chat changed on another device. Your unsynced copy stays on this browser." : activeEntry?.state === "create_limited" ? "Too many recent cloud chat changes. This chat stays on this browser; try a new chat later." : "This chat stays on this browser. Export it to keep a copy."}<button disabled={exporting} onClick={() => { void downloadHistory("json"); }}>Export JSON</button><button onClick={newChat}>Start new chat</button></div>}
       {cloud?.usage.paused && <div className="history-local-note" role="status">{cloud.durable ? "Cloud saving is temporarily paused. Your conversations stay on this browser until sync resumes. You can keep chatting, export, or delete history." : "Cloud saving is paused and browser storage is unavailable. Export your conversations now to keep a copy. You can keep chatting or delete history."}</div>}
       <main className={`chat-main ${messages.length ? "has-messages" : ""}`} ref={scroller} onScroll={() => { const el = scroller.current; if (el) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100; }}>
@@ -451,7 +426,7 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
           {messages.map((message, index) => <article className={`message ${message.role}`} key={message.id}>
             <div className="message-avatar">{message.role === "assistant" ? logo : "Z"}</div>
             <div className="message-body">
-              <div className="message-author">{message.role === "user" ? "You" : answerModelLabel(message.model ?? selectedModel, message.useAdapter)}{message.role === "assistant" && <span>ASSISTANT</span>}</div>
+              <div className="message-author">{message.role === "user" ? "You" : MODEL.label}{message.role === "assistant" && <span>ASSISTANT</span>}</div>
               {webStatuses[message.id] && <p className="web-search-progress" role="status">{({ planning: "Considering your question…", searching: "Searching the web…", reading: "Reading sources…", answering: "Writing answer…" })[webStatuses[message.id]]}</p>}
               {message.role === "user" && message.imageName && <MessageAttachment name={message.imageName} attachment={sentImages.current.get(message.id)?.attachment}/>}
               {message.content ? message.role === "user" ? <p className="user-content">{message.content}</p> : <AnswerPaint messageId={message.id} onPaint={diagnosticsById.get(message.id)?.browserTimings?.firstRenderMs === null ? markFirstRender : undefined}><MessageMarkdown message={message}/></AnswerPaint>
@@ -493,7 +468,7 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
               if (file) void chooseImage(file);
             }}/>
           <div className="composer-bottom">
-            <span className="composer-model">{logo} {selectedLabel}</span>
+            <span className="composer-model">{logo} {MODEL.label}</span>
             <div className="composer-controls">
               <span className="enter-hint">Shift + Enter for a new line</span>
               <button type="button" className="attach-image-button" aria-label="Attach image" aria-describedby="image-input-help"
@@ -515,12 +490,12 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
       </div></div>
     </div>
     {toast && <div className="toast" role="status">{toast}<button onClick={() => setToast("")} aria-label="Dismiss notification"><X size={14}/></button></div>}
-    {(settings || deleting) && <div className="modal-backdrop" onClick={() => { setSettings(false); setDeleting(null); }}><div className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" ref={dialog} onKeyDown={trapFocus} onClick={e => e.stopPropagation()}><button className="icon-button close-dialog" onClick={() => { setSettings(false); setDeleting(null); }} aria-label="Close dialog"><X size={20}/></button>{deleting ? <><div className="eyebrow">MAKE A LITTLE ROOM</div><h2 id="dialog-title">Delete this conversation?</h2><p>{deleting && !legacyIds.current.has(deleting) && ((cloud?.entries.get(deleting)?.revision ?? 0) > 0 || cloud?.entries.get(deleting)?.mayExistRemotely || !localStates.includes(cloud?.entries.get(deleting)?.state ?? "saved")) ? "This removes the conversation from cloud history on all your devices. It can’t be undone." : "This removes the conversation from this browser. It can’t be undone."}</p><div className="dialog-buttons"><button className="secondary-button" onClick={() => setDeleting(null)}>Keep conversation</button><button className="danger-button" onClick={deleteConversation}>Delete conversation</button></div></> : <><div className="eyebrow">MAKE YOURSELF AT HOME</div><h2 id="dialog-title">Your workspace</h2><ModelSettingsPanel connections={connections} preferences={preferences} busy={streamingChats.size > 0}
-      canUseAdvancedSettings={canUseAdvancedSettings} selectedModel={selectedModel} selectedAdapter={selectedAdapter} adapterBusy={busy} onAdapterChange={selectAdapter}
+    {(settings || deleting) && <div className="modal-backdrop" onClick={() => { setSettings(false); setDeleting(null); }}><div className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" ref={dialog} onKeyDown={trapFocus} onClick={e => e.stopPropagation()}><button className="icon-button close-dialog" onClick={() => { setSettings(false); setDeleting(null); }} aria-label="Close dialog"><X size={20}/></button>{deleting ? <><div className="eyebrow">MAKE A LITTLE ROOM</div><h2 id="dialog-title">Delete this conversation?</h2><p>{deleting && !legacyIds.current.has(deleting) && ((cloud?.entries.get(deleting)?.revision ?? 0) > 0 || cloud?.entries.get(deleting)?.mayExistRemotely || !localStates.includes(cloud?.entries.get(deleting)?.state ?? "saved")) ? "This removes the conversation from cloud history on all your devices. It can’t be undone." : "This removes the conversation from this browser. It can’t be undone."}</p><div className="dialog-buttons"><button className="secondary-button" onClick={() => setDeleting(null)}>Keep conversation</button><button className="danger-button" onClick={deleteConversation}>Delete conversation</button></div></> : <><div className="eyebrow">MAKE YOURSELF AT HOME</div><h2 id="dialog-title">Your workspace</h2><ModelSettingsPanel connection={connection} preferences={preferences} busy={streamingChats.size > 0}
+      canUseAdvancedSettings={canUseAdvancedSettings}
       temperature={temperature} onTemperatureChange={setTemperature}
-      diagnosticsEnabled={diagnosticsEnabled} onDiagnosticsChange={(model, enabled) => { if (canUseAdvancedSettings) setDiagnosticsEnabled(previous => ({ ...previous, [model]: enabled })); }}
+      diagnosticsEnabled={diagnosticsEnabled} onDiagnosticsChange={enabled => { if (canUseAdvancedSettings) setDiagnosticsEnabled(enabled); }}
       onRefresh={() => { void statusRequests.current?.refresh(); }}
-      onApply={(model, next) => { if (canUseAdvancedSettings) { setPreferences(previous => ({ ...previous, [model]: next })); setToast(`${modelInfo(model).label} settings saved.`); } }}/>
+      onApply={next => { if (canUseAdvancedSettings) { setPreferences(next); setToast(`${MODEL.label} settings saved.`); } }}/>
       {canUseAdvancedSettings && diagnosticRecords.length > 0 && <div className="diagnostic-session"><p className="settings-help">{diagnosticRecords.length} diagnostic records in this session (latest 100 summaries; full traces up to 8 requests / 96 MiB including UTF-8 and UTF-16 accounting; older traces visibly evicted). Reloading or signing out clears them.</p><button type="button" className="secondary-button" onClick={() => exportDiagnostics(diagnosticRecords)}>Export session CSV</button></div>}
       <section className="history-settings" aria-label="Chat history"><h3>Chat history</h3><p className="settings-help">New chats sync across devices. Cloud history keeps up to 50 chats or 2,000,000 UTF-8 bytes of text and chat details. Chats with the oldest last message are removed when full, except the chat being saved. Older browser conversations stay local, including future replies.</p><p className="settings-help">Text syncs. Attached image files aren’t kept in history and aren’t included in exports. Export a copy before deleting or reaching the limit.</p><div className="history-export-actions"><button className="secondary-button" disabled={exporting || !chats.length} onClick={() => { void downloadHistory("json", true); }}>Export JSON</button><button className="secondary-button" disabled={exporting || !chats.length} onClick={() => { void downloadHistory("md", true); }}>Export Markdown</button></div>{active && <div className="history-export-actions"><button className="secondary-button" disabled={exporting} onClick={() => { void downloadHistory("json"); }}>Export this chat as JSON</button><button className="secondary-button" disabled={exporting} onClick={() => { void downloadHistory("md"); }}>Export this chat as Markdown</button></div>}{hasPending && <p className="settings-help">A change is waiting to sync. <button className="secondary-button" onClick={() => { void cloud?.retry(); }}>Retry sync</button></p>}</section><p className="settings-footnote">In live mode, messages you send are processed by your model. Older messages may be omitted to fit its context.</p><button className="signout-button" onClick={logout}><LogOut size={16}/> Sign out</button></>}</div></div>}
   </div>;

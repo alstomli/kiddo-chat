@@ -4,17 +4,17 @@ import { POST } from "../src/app/api/chat/route";
 import { GET } from "../src/app/api/status/route";
 import { requestPrincipal } from "../src/lib/auth";
 import { SETTINGS_MAX } from "../src/lib/chat-settings";
-import { modelStatusRequests, type Connection } from "../src/lib/model-status";
+import { statusRequests, type Connection } from "../src/lib/model-status";
 import { authResponse, cookieHeader, issueSession, user } from "./auth-fixture";
 
-const health = { ready: true, model: "qwen-bf16", settingsVersion: 1, accountQuotaVersion: 1, accountQuotasEnforced: true, adapterToggleVersion: 1, adapterToggleAvailable: true, limits: SETTINGS_MAX };
+const health = { ready: true, model: "qwen-4bit", settingsVersion: 1, accountQuotaVersion: 1, accountQuotasEnforced: true, limits: SETTINGS_MAX };
 function headers() { return { Cookie: cookieHeader(issueSession()), Origin: "https://chat.example", "Content-Type": "application/json" }; }
 function request(extraHeaders = {}, extraBody = {}) {
   return new Request("https://chat.example/api/chat", { method: "POST", headers: { ...headers(), ...extraHeaders },
-    body: JSON.stringify({ model: "bf16", messages: [{ role: "user", content: "hello" }], ...extraBody }) });
+    body: JSON.stringify({ messages: [{ role: "user", content: "hello" }], ...extraBody }) });
 }
 function configure() {
-  Object.assign(process.env, { NODE_ENV: "production", RUNPOD_BF16_CHAT_URL: "https://gateway.example", RUNPOD_BF16_CHAT_TOKEN: "x".repeat(48) });
+  Object.assign(process.env, { NODE_ENV: "production", RUNPOD_4BIT_CHAT_URL: "https://gateway.example", RUNPOD_4BIT_CHAT_TOKEN: "x".repeat(48) });
 }
 
 test("chat resolves one verified principal and overwrites inbound and body identity", async () => {
@@ -32,7 +32,7 @@ test("chat resolves one verified principal and overwrites inbound and body ident
       assert.equal(new Headers(init?.headers).get("X-Chat-User-Id"), user.id);
       const body = JSON.parse(String(init?.body));
       for (const key of ["userId", "user_id", "accountId", "principal", "X-Chat-User-Id"]) assert.equal(body[key], undefined);
-      return new Response("data: [DONE]\n\n", { headers: { "X-Chat-Adapter-Enabled": "false" } });
+      return new Response("data: [DONE]\n\n", { headers: { } });
     };
     const response = await POST(request({ "X-Chat-User-Id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" },
       { userId: "spoofed", user_id: "spoofed", accountId: "spoofed", principal: "spoofed", "X-Chat-User-Id": "spoofed" }));
@@ -60,7 +60,7 @@ test("chat and status fail503 when quota version or enforcement cannot be verifi
       { accountQuotasEnforced: false }, { accountQuotasEnforced: undefined }, { accountQuotasEnforced: "true" }]) {
       capability = { ...health, ...fields };
       const chat = await POST(request()); assert.equal(chat.status, 503);
-      const status = await GET(new Request("https://chat.example/api/status?model=bf16", { headers: headers() }));
+      const status = await GET(new Request("https://chat.example/api/status", { headers: headers() }));
       assert.equal(status.status, 503); assert.equal((await status.json()).ready, false);
     }
     assert.equal(calls, 0);
@@ -100,8 +100,8 @@ test("quota errors use safe allowlisted codes and bounded integer Retry-After", 
 
 test("status503 replaces an earlier ready model with a nonready state", async () => {
   const states: Connection[] = []; let healthy = true;
-  const healthFetch: typeof fetch = async () => Response.json({ model: "bf16", mode: "live", ready: healthy }, { status: healthy ? 200 : 503 });
-  const loader = modelStatusRequests("bf16", state => states.push(state), () => assert.fail("unexpected signout"), healthFetch);
+  const healthFetch: typeof fetch = async () => Response.json({ mode: "live", ready: healthy }, { status: healthy ? 200 : 503 });
+  const loader = statusRequests(state => states.push(state), () => assert.fail("unexpected signout"), healthFetch);
   await loader.refresh(); healthy = false; await loader.refresh(); loader.dispose();
   assert.deepEqual(states.map(state => state.ready), [true, false]);
 });

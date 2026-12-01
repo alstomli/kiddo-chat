@@ -72,7 +72,7 @@ export async function startAuthFixture(port = 18005) {
         const before = body.p_before ? Date.parse(body.p_before) : null;
         return reply(orderedFor(id).filter(row => before === null || row.updatedAt < before || (row.updatedAt === before && row.id < body.p_before_id))
           .slice(0, Math.max(1, Math.min(body.p_limit ?? 20, 50)))
-          .map(row => ({ id: row.id, title: row.payload.title, updatedAt: row.updatedAt, cursor: new Date(row.updatedAt).toISOString(), revision: row.revision, bytes: row.bytes, model: row.payload.model, useAdapter: row.payload.useAdapter })));
+          .map(row => ({ id: row.id, title: row.payload.title, updatedAt: row.updatedAt, cursor: new Date(row.updatedAt).toISOString(), revision: row.revision, bytes: row.bytes, model: row.payload.model })));
       }
       if (rpc === 'get_chat_history') {
         const row = rows.get(body.p_id); if (!row) return reply(null);

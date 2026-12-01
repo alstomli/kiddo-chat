@@ -7,8 +7,8 @@ import { DIAGNOSTICS_HEADER, parseDiagnosticHeader } from "@/lib/diagnostics";
 import { validateInput } from "@/lib/protocol";
 import { validateSettings, gatewaySettings } from "@/lib/chat-settings";
 import { inputForAccess } from "@/lib/settings-access";
-import { IMAGE_ACCEPTED_HEADER, IMAGE_ADAPTER_ERROR, IMAGE_UNSUPPORTED_ERROR, validateImageInput } from "@/lib/image-input";
-import { WEB_SEARCH_HEADER, WEB_SEARCH_TIMEOUT_MS, WEB_SEARCH_UNAVAILABLE, validatedWebStream, webSearchForProfile } from "@/lib/web-search";
+import { IMAGE_ACCEPTED_HEADER, IMAGE_UNSUPPORTED_ERROR, validateImageInput } from "@/lib/image-input";
+import { WEB_SEARCH_HEADER, WEB_SEARCH_TIMEOUT_MS, WEB_SEARCH_UNAVAILABLE, validatedWebStream, webSearchUsable } from "@/lib/web-search";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
@@ -45,8 +45,7 @@ async function handle(request: Request, deadline: RequestDeadline) {
   if (deadline.signal.aborted) throw deadline.signal.reason;
   deadline.limit(Math.min(input.settings.timeoutSeconds * 1000, input.webSearch ? WEB_SEARCH_TIMEOUT_MS : Infinity));
   try {
-    const { model } = input;
-    const config = connectionConfig(model);
+    const config = connectionConfig();
     if (config.mode === "unconfigured") return jsonError("The model connection hasn't been configured yet.", 503);
     if (config.mode === "preview") {
       if (input.webSearch) return jsonError(WEB_SEARCH_UNAVAILABLE, 503);
@@ -75,23 +74,18 @@ async function handle(request: Request, deadline: RequestDeadline) {
       const capabilities = await deadline.run(gatewayCapabilities(config, deadline.signal));
       if (deadline.signal.aborted) throw deadline.signal.reason;
       input = validateInput(inputForAccess(input, principal.canUseAdvancedSettings, capabilities.limits));
-      input.webSearch = !input.image && webSearchForProfile(capabilities, model, input.useAdapter)
-        ? { version: 1, mode: "auto" } : undefined;
+      input.webSearch = !input.image && webSearchUsable(capabilities) ? { version: 1, mode: "auto" } : undefined;
       if (input.image) {
         if (!capabilities.imageInput) return jsonError(IMAGE_UNSUPPORTED_ERROR, 400);
-        if (capabilities.adapterToggleAvailable && input.useAdapter !== false) return jsonError(IMAGE_ADAPTER_ERROR, 400);
         validateImageInput(input.image, capabilities.imageInput);
       }
-      if (input.useAdapter !== undefined && !capabilities.adapterToggleAvailable)
-        return jsonError("Adapter selection is unavailable for this connection.", 503);
       if (diagnosticRequested && capabilities.diagnosticsVersion !== 1) return jsonError("Enable diagnostics on an updated gateway first.", 503);
       settings = gatewaySettings({ ...input.settings, timeoutSeconds: Math.min(input.settings.timeoutSeconds, capabilities.limits.timeoutSeconds) }, capabilities.limits);
       deadline.limit(Math.min(settings.timeoutSeconds * 1000, input.webSearch ? WEB_SEARCH_TIMEOUT_MS : Infinity));
     }
     catch (error) { if (deadline.signal.aborted) throw error; return jsonError(error instanceof Error ? error.message : "Gateway settings unavailable.", error instanceof GatewayCompatibilityError ? 503 : 400); }
-    const { model: _model, ...gatewayInput } = input;
     settings = { ...settings, timeoutSeconds: Math.min(settings.timeoutSeconds, deadline.remainingSeconds()) };
-    const body = JSON.stringify({ ...gatewayInput, settings, stream: true });
+    const body = JSON.stringify({ ...input, settings, stream: true });
     const controller = deadline.controller;
     const cancel = () => deadline.abort();
     let upstream: Response;
@@ -106,14 +100,12 @@ async function handle(request: Request, deadline: RequestDeadline) {
       throw error;
     }
     const imageVerified = !input.image || upstream.headers.get(IMAGE_ACCEPTED_HEADER) === "true";
-    const adapterVerified = input.useAdapter === undefined || upstream.headers.get("X-Chat-Adapter-Enabled") === String(input.useAdapter);
     const searchVerified = !input.webSearch || upstream.headers.get(WEB_SEARCH_HEADER) === "1";
-    if (upstream.ok && (!imageVerified || !adapterVerified || !searchVerified)) {
+    if (upstream.ok && (!imageVerified || !searchVerified)) {
       deadline.finish();
       controller.abort(); void upstream.body?.cancel().catch(() => {});
       return jsonError(!searchVerified ? "The model did not confirm web search. No web-backed answer was produced."
-        : !imageVerified ? "The model did not confirm receipt of the attached image."
-        : "The selected adapter mode could not be verified.", 503);
+        : "The model did not confirm receipt of the attached image.", 503);
     }
     const diagnostic = diagnosticRequested ? parseDiagnosticHeader(upstream.headers.get(DIAGNOSTICS_HEADER)) : null;
     const diagnosticHeaders: Record<string, string> = diagnostic ? { [DIAGNOSTICS_HEADER]: JSON.stringify(diagnostic) } : {};
@@ -121,7 +113,7 @@ async function handle(request: Request, deadline: RequestDeadline) {
       let message = "Your model is unavailable or still loading. Try again shortly.";
       if (upstream.status === 429) message = "Your model is answering another request. Try again in a moment.";
       const upstreamRejection = upstream.headers.get("X-Chat-Rejection");
-      const allowedRejections = ["queue_full", "rate_limit", "user_capacity", "user_rate_limit", "queue_timeout", "user_identity", "image_adapter", "image_unsupported", "image_invalid", "image_processing", "web_unavailable", "web_incompatible", "web_failed"];
+      const allowedRejections = ["queue_full", "rate_limit", "user_capacity", "user_rate_limit", "queue_timeout", "user_identity", "image_unsupported", "image_invalid", "image_processing", "web_unavailable", "web_incompatible", "web_failed"];
       const rejection = allowedRejections.includes(upstreamRejection ?? "") ? upstreamRejection : null;
       const retryValue = upstream.headers.get("Retry-After");
       const retryAfter = upstream.status === 429 && (rejection === "user_rate_limit" || rejection === "rate_limit")
@@ -136,7 +128,6 @@ async function handle(request: Request, deadline: RequestDeadline) {
       if (upstream.status === 504 && rejection === "queue_timeout") message = "Your request timed out while waiting for the model. Please try again.";
       if (upstream.status === 413 || upstream.status === 400) message = "This message is too long for the model. Shorten it or start a new chat.";
       if (input.image && upstream.status === 413) message = "The image and prompt exceed the model's request limit. Try a smaller image or a shorter prompt.";
-      if (input.image && rejection === "image_adapter") message = IMAGE_ADAPTER_ERROR;
       if (input.image && rejection === "image_unsupported") message = IMAGE_UNSUPPORTED_ERROR;
       if (input.image && rejection === "image_invalid") message = "The model rejected the attached image. Try a different JPEG, PNG, or WebP file.";
       if (input.image && rejection === "image_processing") message = "The model could not process the attached image. Try again.";
@@ -171,7 +162,6 @@ async function handle(request: Request, deadline: RequestDeadline) {
     });
     const upstreamTrimmed = upstream.headers.get("X-Context-Trimmed") ?? "0";
     return new Response(stream, { headers: { ...streamHeaders, ...diagnosticHeaders,
-      ...(input.useAdapter === undefined ? {} : { "X-Chat-Adapter-Enabled": String(input.useAdapter) }),
       ...(input.image ? { [IMAGE_ACCEPTED_HEADER]: "true" } : {}),
       ...(input.webSearch ? { [WEB_SEARCH_HEADER]: "1" } : {}),
       "X-Context-Trimmed": upstreamTrimmed } });

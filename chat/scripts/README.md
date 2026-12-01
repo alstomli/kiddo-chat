@@ -17,12 +17,11 @@ Starts the app against fixtures and runs the HTTP protocol, account, quota and q
 - `check-accounts.mjs`: sign-in creates an account for a new Google identity; the external auth fixture validates PKCE.
 - `check-cloud-history.mjs`: UI transport checks against the external auth and history HTTP fixture: admission when full, cross-profile refresh, and outbox retry after a history outage.
 - `check-browser-timings.mjs`: real-renderer checks of concurrent streams, queue promotion on Stop, and per-reply timings.
-- `check-image-input.mjs`: image input against the BF16 gateway fixture.
+- `check-image-input.mjs`: image input against the 4-bit gateway fixture.
 - `auth-test-fixture.mjs`: external HTTP fixture emulating the OAuth redirect/code boundary with a one-use PKCE challenge. App code always uses the real Supabase SDK.
 
 ## Standalone scripts
 
-- `check-adapter-toggle.mjs`: run against a local app connected to `chat_test_fixture.py` in adapter mode. Needs `CHAT_ADAPTER_TEST_COOKIE` (a verified fixture account session cookie); `CHAT_ADAPTER_TEST_BASE` defaults to `http://127.0.0.1:3003` and must be local.
 - `check-assistant-images.mjs`: real auth SDK, API proxy and UI with fake auth and a streamed gateway. Verifies Markdown image suppression and CSP, once with CSP bypassed to prove the renderer itself blocks requests. Run `CHAT_TEST_PLAYWRIGHT=/absolute/path/to/playwright/index.mjs node scripts/check-assistant-images.mjs`.
 - `check-web-search.mjs`: local browser fixture, no live model or provider.
 - `check-history-sql.mjs`: applies the actual migrations to PGlite. `CHAT_TEST_PGLITE` accepts the absolute path of its `dist/index.js` (without it, `@electric-sql/pglite` is imported).
