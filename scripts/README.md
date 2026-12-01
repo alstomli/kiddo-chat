@@ -13,7 +13,7 @@
 External links, links inside code, and pure `#anchor` links are skipped, so the check makes no network
 requests. Images and fonts, and any file containing a NUL byte, are treated as binary and skip the text checks.
 
-Run it locally from anywhere in the checkout, with no dependencies beyond Python 3:
+The script finds the checkout itself, so it runs from any directory when given its path. The commands in this file are written for the repository root. It needs no dependencies beyond Python 3:
 
 ```sh
 python scripts/check-repo-hygiene.py

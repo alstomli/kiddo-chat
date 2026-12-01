@@ -16,4 +16,3 @@ The proxy's web deadline is the lesser of 240 seconds and the effective request 
 
 Browser storage, cloud history and JSON/Markdown exports retain only bounded citation metadata: version, run ID, terminal outcome, and up to ten source IDs, titles, URLs, retrieval times and evidence kinds. No raw pages, snippets, tool arguments, provider keys or tool traces are saved. Legacy `searchRequested` history remains readable but does not control retries. Follow-up model messages remain the existing text-only history; source registries are not concatenated into prompts or rebound across turns.
 
-Local validation uses unit and route fixtures, a production build, and local PostgreSQL migration checks. These checks do not provision a search provider, apply hosted migrations, deploy services, or prove native tool calling on the live 4-bit model. Those operational checks remain necessary before enabling a live profile.

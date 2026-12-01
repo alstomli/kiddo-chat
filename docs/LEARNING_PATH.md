@@ -2,7 +2,7 @@
 
 **Goal:** Diagnose a customer's "my model is slow" report, show where the delay comes from, and recommend a measurable fix. Use Kiddo Chat as the lab. You've already tried batching, CPU weight and KV offloading, and CUDA Graph versus eager mode; this roadmap is about choosing and validating a change for a real workload.
 
-**Start here (60 minutes):** Open the [responsiveness pilot](reports/2026-11-02-responsiveness-pilot.md) and the existing `inference/scripts/benchmark-chat.py` and `benchmark-capacity.py`. Pick one slow-start incident. Draw the request path, label what the old artifacts can measure, and list the missing evidence. Start with saved data or local test fixtures. This plan does not authorize paid GPU runs or production changes.
+**Start here (60 minutes):** Open the [November 2 responsiveness pilot report](https://github.com/alstomli/kiddo-chat/blob/977687cbc3f92d6b3afdffe1fa82ec24f58f21cf/docs/reports/2026-11-02-responsiveness-pilot.md) (removed from the repository, kept at that commit), the [worksheet](../chat/docs/responsiveness-pilot.md) for new measurements, and the existing `inference/scripts/benchmark-chat.py` and `benchmark-capacity.py`. Pick one slow-start incident. Draw the request path, label what the old artifacts can measure, and list the missing evidence. Start with saved data or local test fixtures. This plan does not authorize paid GPU runs or production changes.
 
 ## Stage 1: Follow one request (1 session)
 

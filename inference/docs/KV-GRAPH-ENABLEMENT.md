@@ -1,8 +1,5 @@
 # Native CPU KV offload and decode CUDA graphs
 
-The November 13, 2026 enablement passed and left both features active on the
-then-pinned production runtime; its dated record has been removed.
-
 The launcher supports two independent, default-off settings on the pinned
 vLLM 0.32.0 stack:
 
@@ -64,19 +61,10 @@ expected answer establish CPU restoration without filling the GPU pool.
 Different-salt isolation is checked separately. No image or web inference
 or full capacity load is part of this enablement.
 
-An independent local watchdog holds a fresh private snapshot and an absolute
-120-minute lease. It starts rollback at minute 90, preserving 30 minutes for
-the original service to load. First and final startup each have a 35-minute
-cap. Activation changes only the image and explicit feature environment;
-unrelated configuration must match the snapshot. CPU proof is limited to ten
-minutes. Final restart is allowed only when the remaining lease can fit its
-startup, validation and recovery reserve. Correctness failure, OOM/swap growth,
-or RAM/shared-memory reserve failure triggers rollback.
-
 After proof, a clean restart removes both proof variables while retaining
 offload and graph settings. Final verification requires the same image and
 resolved serving controls, base-only inference, authenticated health and
 metrics, empty queues, safe memory, native allocation and graph capture/dispatch
-evidence, and absence of proof processes/files/interfaces. Only then is the
-watchdog disarmed and the two features left enabled. This is an enablement
+evidence, and absence of proof processes/files/interfaces. Only then are the
+two features left enabled. This is an enablement
 check, not a throughput or latency conclusion.

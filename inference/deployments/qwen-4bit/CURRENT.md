@@ -6,12 +6,12 @@ Accepted **November 20, 2026** on its own Pod (`kdm8qghqezo72e`, since replaced;
 
 | Item | Value |
 | --- | --- |
-| Pod / GPU | `hdcg60ujvst92a` / NVIDIA RTX PRO 4500 Blackwell (32 GB), 1 GPU, EU-CZ-1 |
+| Pod / GPU | `pw3jq3pjqq3iks` (`Qwen3.8-27B 4bit-migration-3`) / NVIDIA RTX PRO 4500 Blackwell (32 GB), 1 GPU, EU-CZ-1 |
 | Volume | global network volume `melodic_lavender_mandrill` at `/workspace` |
 | Release | `0.22.0`, built from [`611fcaf`](https://github.com/alstomli/llm-inference-server/commit/611fcaf5669ddcdd21fd547bf18e03a93e11d219) by the [release run](https://github.com/alstomli/llm-inference-server/actions/runs/44677730887) |
 | Image | `zihan000/qwen-inference@sha256:76d381db56d038f79745f5f36a6f1a2cbaae3d66e922be6a75a4ca8e2c23ec06` |
 | Checkpoint | `RedHatAI/Qwen3.8-27B-INT4` at `71dface38d4cbfa34121f1d446d4a0fa1025f13c`, compressed-tensors W4A16 with vision tower ([ADR 0009](../../../docs/adr/0009-int4-w4a16-for-4bit-profile.md)) |
-| `MODEL_PROFILE` / alias | `4bit` (ignored by the launcher and gateway, kept so an older image can roll back) / `qwen-4bit` |
+| `MODEL_PROFILE` / alias | `4bit` (required by release `0.22.0`: its launcher defaults a missing value to `bf16` and its gateway reads it; merged source ignores it, so only a release built from it can do without it) / `qwen-4bit` |
 | `MAX_NUM_SEQS` | 6 |
 | Gateway active / waiting | 6 / 18 (derived from `MAX_NUM_SEQS`) |
 | Gateway accepted per minute | 50 (`CHAT_RATE_LIMIT_PER_MINUTE`) |
@@ -24,7 +24,7 @@ The Pod's settings come from its environment, not this page: concurrency is set 
 
 ## Acceptance
 
-Each wave sends exactly `concurrency` known-answer requests at once through the public gateway and checks answers, headers, exact token counts and resources.
+The `short`, `medium`, `mixed` and `nearcontext` waves each send exactly `concurrency` known-answer requests at once through the public gateway and check answers, headers, exact token counts and resources. The `tool` check is one web-search request in required mode that must finish with at least one source, so its column does not show concurrent load.
 
 | Concurrency | short | medium + cancellation | mixed (text + vision) | near-context | tool (web search) |
 | --- | --- | --- | --- | --- | --- |
@@ -65,3 +65,9 @@ Updated with this move: `prod` variable `RUNPOD_4BIT_POD_ID`, the Railway Promet
 On November 30, 2026 the 4bit workload moved from `stfd3sdb8furvq` to `hdcg60ujvst92a`. The new Pod passed the metrics relay check and the live chat check at 6 active / 18 waiting with the existing chat and metrics tokens, so its image and settings were not copied again. The GPU, data center and volume in the table above are carried over from the previous Pod and were not re-read from the new one. The acceptance figures above were not re-measured.
 
 Updated with this move: `prod` variable `RUNPOD_4BIT_POD_ID`, the Railway Prometheus `RUNPOD_4BIT_POD_ID` (the new target reports up with the `4bit` profile label) and the hosted qwen-chat `RUNPOD_4BIT_CHAT_URL` on Vercel Production, followed by a Production redeploy; the live site reports the `4bit` model ready. The Grafana deployment check passes for `4bit`. The old Pod was left as it was, neither stopped nor terminated.
+
+On December 1, 2026 the 4bit workload moved from `hdcg60ujvst92a` to `pw3jq3pjqq3iks` (`Qwen3.8-27B 4bit-migration-3`). The owner created the new Pod with the same GPU type (NVIDIA RTX PRO 4500 Blackwell, 1 GPU), data center (EU-CZ-1), global network volume at `/workspace`, image (release `0.22.0`, digest in the table above), ports (8888, 8001, 8889, 22) and settings, including `MODEL_PROFILE=4bit` and `MAX_NUM_SEQS=6`, so `copy-env` was not run. The model, chat token and metrics token carried over on the volume. Loading the weights from the network volume took about 12 minutes on the first start.
+
+Updated with this move: `prod` variable `RUNPOD_4BIT_POD_ID`, the Railway Prometheus `RUNPOD_4BIT_POD_ID` (followed by a deploy of the service) and the hosted Chat app's `RUNPOD_4BIT_CHAT_URL` on Vercel Production (followed by a Production redeploy), and the owner's local `chat/.env.local`. Checks that passed: the Prometheus target `pw3jq3pjqq3iks-8889.proxy.runpod.net` is up with the `4bit` profile label, and the Grafana deployment check passes for `4bit`. Not run: the live chat check script and the acceptance harness; the acceptance figures above were measured on an earlier Pod with the same image and settings. Two checks from [Pod migration](../../docs/POD-MIGRATION.md) were not verified when this was written on December 1, 2026, so they are unverified: the signed-in production `/api/status` readiness result, and the Pod the default dashboard selects. The old Pod is stopped, not terminated.
+
+The moves recorded here form one chain: `kdm8qghqezo72e`, `8l7n75h7m4tma8`, `stfd3sdb8furvq`, `hdcg60ujvst92a`, `pw3jq3pjqq3iks`. No record of a move is missing.

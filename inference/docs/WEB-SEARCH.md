@@ -9,11 +9,12 @@ sent to Tavily; snippets and extracted text are sent to the private model.
 
 ## Capability gate and compatibility status
 
-**The deployed Qwen model, chat template and tool parser have not
-been tested by this change. Keep web search disabled until controlled serving
-verification succeeds.** Local HTTP fixtures verify the OpenAI wire contract,
-not model quality or actual parser compatibility. Current deployment defaults
-remain unchanged. This change does not deploy, publish an image, or call models.
+The 4-bit model, alias `qwen-4bit` with the `qwen3_xml` parser, was verified against
+the Pod's private vLLM API and has web search enabled on the live Pod; see its
+[runtime snapshot](../deployments/qwen-4bit/CURRENT.md). **Any other model, chat
+template or tool parser is untested: keep web search disabled for it until
+controlled serving verification succeeds.** Local HTTP fixtures verify the OpenAI
+wire contract, not model quality or actual parser compatibility.
 
 Enable only after verifying the exact served alias with:
 
@@ -128,11 +129,13 @@ tokens. Evidence uses the serving tokenizer; provider JSON is capped at 1 MiB,
 with at most 5 results per search and 10 unique source IDs. Initial page text is
 bounded before tokenization. No automatic provider retries occur.
 
-`outputTokens` is an aggregate generated-token budget: reserve
-`min(2048, outputTokens/2)` for the final answer; each planner requests at most
-512 tokens from the remainder and deducts actual reported completion usage.
-The final request stays within its reserve. A small user budget may prevent
-valid tool calls; it fails rather than silently raising the budget. Context
+`outputTokens` is an aggregate generated-token budget. The final answer keeps a
+reserve of `min(2048, outputTokens/2)`. Each planner call asks for
+`min(2048, remaining - reserve)` tokens, where `remaining` is the budget left
+after earlier calls, and the call's actual reported completion usage is then
+deducted. Planning stops once that value is zero or less. The final request stays
+within its reserve. A small user budget may prevent valid tool calls; it fails
+rather than silently raising the budget. Context
 fitting counts full messages and the same tool schemas before each planner,
 reserving final output and user safety tokens. Initial fitting can trim complete
 historic pairs; once tool turns begin, context exhaustion fails rather than
