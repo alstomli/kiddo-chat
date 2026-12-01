@@ -179,3 +179,28 @@ test("a conversation still holding a generated-image answer in memory saves with
   assert.equal(hasGeneratedImage(payload), false);
   store.dispose();
 });
+
+test("a message whose generatedImage is null is kept without the key, locally and in the next save", async () => {
+  const saved = { ...savedWithGeneratedImages(), messages: [
+    { id: "u1", role: "user", content: "question", generatedImage: null },
+    { id: "a1", role: "assistant", content: "answer", state: "complete", model: "4bit", generatedImage: null },
+  ] };
+  const [loaded] = parseConversations(JSON.stringify([saved]));
+  assert.deepEqual(loaded.messages.map(m => m.id), ["u1", "a1"]);
+  assert.equal(hasGeneratedImage(loaded), false);
+  const saves: unknown[] = [];
+  const { store, storage } = harness(async (name, args) => {
+    if (name === "save_chat_v2") { saves.push(args!.p_payload); return { data: { status: "saved", revision: 2, evicted: [], usage }, error: null }; }
+    return { data: usage, error: null };
+  });
+  const chat = buildInvalidRecord<Conversation>(saved);
+  const operation = { id: randomUUID(), revision: 1, payload: { title: saved.title, model: saved.model, messages: saved.messages } };
+  storage.setItem("qa:user:alice", JSON.stringify([{ chat, revision: 1, loaded: true, state: "pending", createdAt: new Date().toISOString(), fingerprint: JSON.stringify(operation.payload), operation }]));
+  store.restore();
+  await store.retry(); await turn();
+  assert.equal(saves.length, 1);
+  const [payload] = saves; assert.ok(isRecord(payload) && Array.isArray(payload.messages));
+  assert.deepEqual(payload.messages.map(m => m.id), ["u1", "a1"]);
+  assert.equal(hasGeneratedImage(saves[0]), false);
+  store.dispose();
+});
