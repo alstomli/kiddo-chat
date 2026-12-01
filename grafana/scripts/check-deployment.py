@@ -12,8 +12,6 @@ from urllib.request import Request, urlopen
 BASE = 'https://grafana-production-5c5e.up.railway.app'
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
-parser.add_argument('--profile', action='append', default=[], choices=['4bit', 'bf16'],
-                    help='require only this profile (repeatable); without it every vLLM target must be up')
 parser.add_argument('--expected-instance', action='append', default=[],
                     help='instance that must be among the required targets, with no others (repeatable)')
 args = parser.parse_args()
@@ -58,11 +56,10 @@ assert get('/api/datasources/uid/prometheus/health', True)['status'] == 'OK'
 print('PASS: 24 dashboard panels and private Prometheus connection')
 
 targets = get('/api/datasources/proxy/uid/prometheus/api/v1/targets', True)['data']['activeTargets']
-active_targets = [target for target in targets if target['labels'].get('job') == 'vllm']
-if args.profile:
-    active_targets = [target for target in active_targets if target['labels'].get('profile') in args.profile]
-    missing = set(args.profile) - {target['labels']['profile'] for target in active_targets}
-    assert not missing, f'No scrape target for profile: {", ".join(sorted(missing))}'
+active_targets = [
+    target for target in targets
+    if target['labels'].get('job') == 'vllm' and target['labels'].get('profile') == '4bit'
+]
 assert active_targets and all(target['health'] == 'up' for target in active_targets), 'Active vLLM scrape target is unhealthy'
 active_instances = {target['labels']['instance'] for target in active_targets}
 if args.expected_instance:

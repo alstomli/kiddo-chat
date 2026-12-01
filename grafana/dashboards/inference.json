@@ -1426,39 +1426,12 @@
   "templating": {
     "list": [
       {
-        "current": {
-          "selected": true,
-          "text": "4bit",
-          "value": "4bit"
-        },
-        "hide": 0,
-        "includeAll": false,
-        "label": "Profile",
-        "multi": false,
-        "name": "profile",
-        "options": [
-          {
-            "selected": true,
-            "text": "4bit",
-            "value": "4bit"
-          },
-          {
-            "selected": false,
-            "text": "bf16",
-            "value": "bf16"
-          }
-        ],
-        "query": "4bit,bf16",
-        "skipUrlSync": false,
-        "type": "custom"
-      },
-      {
         "current": {},
         "datasource": {
           "type": "prometheus",
           "uid": "prometheus"
         },
-        "definition": "query_result(sort_desc(max by (instance) (max_over_time(timestamp(up{job=\"vllm\", profile=\"${profile}\"})[$__range:1m]))))",
+        "definition": "query_result(sort_desc(max by (instance) (max_over_time(timestamp(up{job=\"vllm\", profile=\"4bit\"})[$__range:1m]))))",
         "hide": 0,
         "includeAll": false,
         "label": "Pod",
@@ -1466,7 +1439,7 @@
         "name": "pod",
         "options": [],
         "query": {
-          "query": "query_result(sort_desc(max by (instance) (max_over_time(timestamp(up{job=\"vllm\", profile=\"${profile}\"})[$__range:1m]))))",
+          "query": "query_result(sort_desc(max by (instance) (max_over_time(timestamp(up{job=\"vllm\", profile=\"4bit\"})[$__range:1m]))))",
           "refId": "StandardVariableQuery"
         },
         "refresh": 2,
