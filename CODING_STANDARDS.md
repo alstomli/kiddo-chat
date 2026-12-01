@@ -10,7 +10,7 @@ Code carries no comments. Each thing a comment would say has a home that can't g
 | --- | --- |
 | **why** a choice was made, when it is hard to reverse, surprising, and the result of a real trade-off | an ADR in `docs/adr/`, shaped like the ones there: a title that states the decision, a short paragraph, optional Consequences |
 | **what** a value or step means | a name: a constant (`WEB_SEARCH_TIMEOUT_MS`), a function (`webSearchUsable`), a variable (`diagnosticRequested`) |
-| that two places **must agree** | a test that fails when they drift (`chat/tests/core.test.ts` holds the Chat app's settings to the limits the gateway reports, which the gateway sets in `inference/gateway/config.go`) |
+| that two places **must agree** | a test that fails when they drift (`chat/tests/cloud-history-whitelist.test.ts` holds the fields the Chat app saves to the fields the SQL cleaner in `chat/supabase/migrations` keeps) |
 | why a test **asserts** something | the assertion's message argument |
 | why a workflow **step** exists | the step's `name:` |
 | **how to use** a script or option | the README next to it |
