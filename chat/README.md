@@ -60,6 +60,8 @@ npm run build
 node scripts/integration.mjs
 ```
 
+`npm run typecheck` uses `tsconfig.typecheck.json`, which checks the source and leaves out the generated route types in the build cache folders (`.next/`, `.next-integration/`), so types left over from a deleted route cannot fail it. `npm run build` type checks with `tsconfig.build.json` (set in `next.config.ts`), which adds only the route types the build regenerates in `.next/types`, so types the dev server left behind cannot fail the build either. `tsconfig.json` is the base both extend and the one editors read.
+
 Unit tests use mocks. Integration runs local fake authentication and model services plus a separate app on port 3002; it does not prove live GPU performance. The fixture comes from the sibling [`inference/`](../inference) folder of this repository, or set `CHAT_TEST_FIXTURE_ROOT`. By default integration uses a disposable Docker fixture (`zihan000/qwen-inference:chat-dev`, built locally from the backend). Alternatively set `CHAT_TEST_FIXTURE_PYTHON` to an interpreter with FastAPI, HTTPX, Uvicorn and Pillow installed. Set `CHAT_TEST_IMAGE_INPUT=true` to include vision checks.
 
 Optional browser checks use `CHAT_TEST_PLAYWRIGHT` with an installed Playwright `index.mjs`; `CHAT_TEST_BROWSER_CHANNEL=msedge` or `chrome` selects an existing browser. `node scripts/check-assistant-images.mjs` separately verifies Markdown image suppression and CSP with local fixtures. [Database checks](docs/cloud-history-operations.md#local-postgresql-verification) apply the actual migrations to disposable local PostgreSQL semantics fixtures.
