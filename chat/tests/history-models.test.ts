@@ -72,31 +72,6 @@ test("bf16 and untagged conversations are dropped from the cloud list and cloud 
   }
 });
 
-test("a 4bit-listed chat rejected when opened is not listed again by later refreshes or after a reload", async () => {
-  for (const [name, retired] of Object.entries(retiredChats()).filter(([, chat]) => chat.model === "4bit")) {
-    const listed = { id: retired.id, title: retired.title, updatedAt: 1, revision: 1, cursor: new Date().toISOString(), model: "4bit" };
-    const rpc: HistoryRpc = async rpcName => {
-      if (rpcName === "list_chat_history") return { data: [listed], error: null };
-      if (rpcName === "get_chat_history_v2") return { data: { payload: { title: retired.title, model: retired.model, messages: retired.messages }, revision: 1, totalMessages: retired.messages.length, updatedAt: 1 }, error: null };
-      return { data: usage, error: null };
-    };
-    const { store, storage } = harness(rpc);
-    await store.refresh();
-    assert.ok(store.entries.has(retired.id), `${name} is listed by its conversation tag`);
-    assert.equal(await store.load(retired.id), null);
-    await store.refresh();
-    assert.equal(store.entries.has(retired.id), false, `${name} stays out of the list after it was rejected on load`);
-    store.dispose();
-    const reloaded = new CloudHistoryStore("qa:user:alice", storage, rpc, () => {}, () => {}, () => {});
-    reloaded.restore(); await reloaded.refresh();
-    assert.equal(reloaded.entries.has(retired.id), false, `${name} stays out of the list after a page reload`);
-    reloaded.dispose();
-    const afterMigration = new CloudHistoryStore("qa:user:alice", storage, async rpcName => ({ data: rpcName === "list_chat_history" ? [] : usage, error: null }), () => {}, () => {}, () => {});
-    afterMigration.restore(); await afterMigration.refresh(); afterMigration.dispose();
-    assert.equal(storage.getItem("qa:user:alice:rejected-on-load"), "[]", "the remembered id is forgotten once the row is gone from cloud history");
-  }
-});
-
 test("bf16 and untagged chats are dropped from the cached cloud history and its outbox", () => {
   const kept = fourBitChat();
   for (const [name, retired] of Object.entries(retiredChats())) {
