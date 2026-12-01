@@ -2,7 +2,6 @@
 set -eu
 : "${RUNPOD_METRICS_TOKEN:?Set the private metrics token in Railway variables}"
 four_bit_pod="${RUNPOD_4BIT_POD_ID:-}"
-bf16_pod="${RUNPOD_BF16_POD_ID:-}"
 check_pod_id() {
   case "$2" in
     *[!a-z0-9]*)
@@ -11,9 +10,8 @@ check_pod_id() {
   esac
 }
 check_pod_id RUNPOD_4BIT_POD_ID "$four_bit_pod"
-check_pod_id RUNPOD_BF16_POD_ID "$bf16_pod"
-if [ -z "$four_bit_pod$bf16_pod" ]; then
-  echo 'Set RUNPOD_4BIT_POD_ID or RUNPOD_BF16_POD_ID to a Pod ID.' >&2
+if [ -z "$four_bit_pod" ]; then
+  echo 'Set RUNPOD_4BIT_POD_ID to a Pod ID.' >&2
   exit 1
 fi
 umask 077
@@ -42,7 +40,6 @@ write_profile_target() {
 EOF
 }
 write_profile_target 4bit "$four_bit_pod"
-write_profile_target bf16 "$bf16_pod"
 exec /bin/prometheus \
   --config.file=/tmp/prometheus.yml \
   --web.listen-address="[::]:${PORT:-9090}" \
