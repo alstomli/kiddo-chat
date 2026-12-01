@@ -68,6 +68,7 @@ class HTTPTests(unittest.TestCase):
         self.fail = False
         self.redirect = False
         self.diagnostics = True
+        self.adapter_fields = False
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -80,10 +81,12 @@ class HTTPTests(unittest.TestCase):
                     self.send_header('Location', '/redirect-target')
                     self.end_headers()
                     return
-                body = {'ready': True, 'model': 'qwen-bf16', 'diagnosticsVersion': int(owner.diagnostics),
+                body = {'ready': True, 'model': 'qwen-4bit', 'diagnosticsVersion': int(owner.diagnostics),
                         'imageInputVersion': 1, 'imageInput': {'maxBytes': 262144, 'mimeTypes': ['image/png']},
-                        'adapterToggleAvailable': True, 'admission': {'maxConcurrentRequests': 2},
+                        'admission': {'maxConcurrentRequests': 2},
                         'limits': {'outputTokens': 10240, 'contextTokens': 40960}}
+                if owner.adapter_fields:
+                    body['adapterToggleAvailable'] = False
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(json.dumps(body).encode())
@@ -103,8 +106,9 @@ class HTTPTests(unittest.TestCase):
                     self.send_response(200)
                     self.send_header('Content-Type', 'text/event-stream')
                     self.send_header('X-Chat-Image-Accepted', 'true')
-                    self.send_header('X-Chat-Adapter-Enabled', 'false')
-                    self.send_header('X-Chat-Diagnostics', json.dumps({'model': 'qwen-bf16-base', 'secret': 'do-not-save'}))
+                    if owner.adapter_fields:
+                        self.send_header('X-Chat-Adapter-Enabled', 'false')
+                    self.send_header('X-Chat-Diagnostics', json.dumps({'model': 'qwen-4bit', 'secret': 'do-not-save'}))
                     self.end_headers()
                     time.sleep(0.08)
                     self.wfile.write(stream())
@@ -129,17 +133,19 @@ class HTTPTests(unittest.TestCase):
         self.server.server_close()
         self.thread.join()
 
-    def invoke(self, *extra):
+    def invoke(self, *extra, environment=None):
         argv = ['benchmark-chat.py', '--image', str(self.image), '--output', str(self.output), *extra]
-        environment = {'RUNPOD_BF16_CHAT_URL': self.base, 'RUNPOD_BF16_CHAT_TOKEN': 'private-token'}
+        if environment is None:
+            environment = {'RUNPOD_4BIT_CHAT_URL': self.base, 'RUNPOD_4BIT_CHAT_TOKEN': 'private-token'}
         with patch('sys.argv', argv), patch.dict(os.environ, environment, clear=True), \
                 redirect_stdout(StringIO()), redirect_stderr(StringIO()):
             return benchmark.main()
 
-    def test_complete_matrix_two_users_base_model_and_private_report(self):
+    def test_complete_matrix_two_users_4bit_model_and_private_report(self):
         self.assertEqual(self.invoke(), 0)
         report = json.loads(self.output.read_text())
         self.assertTrue(report['ok'])
+        self.assertEqual(report['model'], 'qwen-4bit')
         self.assertEqual(len(report['runs']), 5)  # Two warmups, three scenarios.
         self.assertEqual(len(self.jobs), 7)
         self.assertEqual(self.peak, 2)
@@ -148,11 +154,28 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(len(run['requests']), 2)
         self.assertNotEqual(self.jobs[-2][0], self.jobs[-1][0])
         for _, payload in self.jobs:
-            self.assertFalse(payload['useAdapter'])
+            self.assertNotIn('useAdapter', payload)
             self.assertFalse(payload['settings']['reuseCachedPrefixes'])
         saved = self.output.read_text()
         for private in ('private-token', 'do-not-save', self.base, 'data:image', benchmark.PROMPT):
             self.assertNotIn(private, saved)
+
+    def test_gateway_still_reporting_adapter_fields_is_measured_without_use_adapter(self):
+        self.adapter_fields = True
+        self.assertEqual(self.invoke(), 0)
+        self.assertTrue(json.loads(self.output.read_text())['ok'])
+        for _, payload in self.jobs:
+            self.assertNotIn('useAdapter', payload)
+
+    def test_bf16_connection_settings_are_not_used(self):
+        with self.assertRaises(SystemExit):
+            self.invoke(environment={'RUNPOD_BF16_CHAT_URL': self.base, 'RUNPOD_BF16_CHAT_TOKEN': 'private-token'})
+        self.assertFalse(self.jobs)
+
+    def test_bf16_alias_is_not_the_expected_model(self):
+        with self.assertRaises(SystemExit):
+            self.invoke('--expected-model', 'qwen-bf16')
+        self.assertFalse(self.jobs)
 
     def test_failed_request_is_recorded_and_stops_run(self):
         self.fail = True

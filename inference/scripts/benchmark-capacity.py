@@ -35,7 +35,7 @@ METRICS = ("num_requests_running", "num_requests_waiting", "kv_cache_usage_perc"
 class Config:
     name: str = "capacity"
     url: str = "http://127.0.0.1:8000"
-    model: str = "qwen-bf16-base"
+    model: str = "qwen-4bit"
     workload: str = "medium"
     concurrency: int = 1
     duration: float = 60
@@ -621,7 +621,7 @@ def parser():
     p.add_argument("--mode", choices=["continuous"], default="continuous")
     p.add_argument("--analyze", action="store_true")
     p.add_argument("--output", type=Path, default=Path("benchmark-results/capacity"))
-    p.add_argument("--tokenizer", default="/workspace/qwen-bf16/model")
+    p.add_argument("--tokenizer", default="/workspace/qwen-4bit/model")
     p.add_argument("--corpus-size", type=int, default=2048)
     for key, field in Config.__dataclass_fields__.items():
         if key == "force_length":
