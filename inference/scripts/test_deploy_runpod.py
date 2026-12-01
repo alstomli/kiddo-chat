@@ -446,6 +446,18 @@ class PodCommandTests(unittest.TestCase):
         self.assertEqual(apply.call_args.kwargs['env'], {'MAX_NUM_SEQS': '6'})
 
     @patch.object(deploy, 'deploy_image')
+    @patch.object(deploy, 'api')
+    def test_copy_env_keeps_the_targets_4bit_rollback_profile_whatever_the_source_says(self, api, apply, summary):
+        target = {'image': IMAGE, 'status': 'RUNNING', 'env': {'MODEL_PROFILE': '4bit', 'MAX_NUM_SEQS': '4'}}
+        for source_env in ({'MAX_NUM_SEQS': '6'}, {'MODEL_PROFILE': 'bf16', 'MAX_NUM_SEQS': '6'}):
+            with self.subTest(source_env=source_env):
+                source = {**POD_A, 'env': source_env}
+                api.side_effect = lambda method, path, body=None: source if path == '/pods/poda' else target
+                deploy.cli(['copy-env', 'poda', 'podb'])
+                self.assertEqual(apply.call_args.kwargs['env'], {'MODEL_PROFILE': '4bit', 'MAX_NUM_SEQS': '6'},
+                                 'a pre-removal image rolled back onto the target must still start the 4-bit model')
+
+    @patch.object(deploy, 'deploy_image')
     @patch.object(deploy, 'api', return_value=POD_A)
     def test_copy_env_refuses_one_pod_and_the_removed_profile_option(self, api, apply, summary):
         for argv in (['poda', 'poda'], ['--profile', '4bit', 'poda', 'podb']):

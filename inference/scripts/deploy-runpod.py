@@ -21,6 +21,7 @@ CONCURRENCIES = tuple(str(n) for n in range(2, 9))
 RUNPOD_MANAGED = frozenset({'PUBLIC_KEY'})
 # Settings that belong to one Pod: a copy keeps the target's own.
 POD_OWNED = RUNPOD_MANAGED | {'JUPYTER_PASSWORD'}
+ROLLBACK_PROFILE = ('MODEL_PROFILE', '4bit')
 SETTING = re.compile(r'[A-Z][A-Z0-9_]*\Z')
 # Runpod REST API v2; v1 (rest.runpod.io) was retired in November 2026.
 API_BASE = 'https://api.runpod.io/v2'
@@ -324,6 +325,9 @@ def copy_env(source, target):
         raise RuntimeError(f'Target Pod {target} must be running')
     env = {key: value for key, value in source_env.items() if key not in POD_OWNED}
     env.update({key: value for key, value in target_env.items() if key in POD_OWNED})
+    key, value = ROLLBACK_PROFILE
+    if target_env.get(key) == value:
+        env[key] = value
     summary(f'Copying the image and {len(env)} settings from `{source}` to `{target}`; '
             'the target keeps its own Jupyter password and SSH key. No values are recorded.')
     apply_settings(target, image, env, target_image, target_env)
