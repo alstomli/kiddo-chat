@@ -9,7 +9,7 @@ sent to Tavily; snippets and extracted text are sent to the private model.
 
 ## Capability gate and compatibility status
 
-**The deployed Qwen models, adapters, chat templates and tool parsers have not
+**The deployed Qwen model, chat template and tool parser have not
 been tested by this change. Keep web search disabled until controlled serving
 verification succeeds.** Local HTTP fixtures verify the OpenAI wire contract,
 not model quality or actual parser compatibility. Current deployment defaults
@@ -33,12 +33,12 @@ flags after the exact alias passes the checks below. Keep the provider key on
 the server. If applying configuration resets the container, allow for model
 reload rather than advertising readiness before verification is complete.
 The launcher never guesses a parser from a Qwen model name. The gateway gates
-each selected alias separately, so verifying an adapter does not verify its base.
+the served alias on its own verification match.
 
 The existing manual deployment workflow has explicit `web_search_action`
 choices: `keep` (default, preserves all current web settings), `stage`,
-`enable-base`, `enable-adapter`, and `disable`. Web actions target only the
-existing BF16 profile with its fixed base/adapter aliases and Go gateway. Store
+`enable-base`, and `disable`. Web actions target only the
+4-bit Pod with its single `qwen-4bit` alias and Go gateway. Store
 `TAVILY_API_KEY` as an encrypted secret in the GitHub production deployment
 environment, never a frontend variable. Staging merges the key and allowlisted
 `qwen3_xml` parser into the complete existing Pod environment, keeping gateway
@@ -58,7 +58,7 @@ responses must expose `usage.completion_tokens` including all generated tokens
 or impossible usage. Every call explicitly keeps the existing gateway's
 `enable_thinking:false` setting; reasoning-mode changes need separate validation.
 
-Use the exact vLLM image, tokenizer/template revision, model and adapter intended
+Use the exact vLLM image, tokenizer/template revision and model intended
 for rollout. Verify malformed calls, provider failure, empty results, context
 exhaustion, output caps, stop/disconnect and queue cancellation. Record evidence
 before setting verification flags. Verification is an operator assertion, not a
@@ -79,10 +79,8 @@ finish, multiple calls, malformed arguments or raw text never authorize a tool.
 An authenticated `GET /health` adds `webSearchVersion:1`,
 `webSearchAvailable:boolean`, and `webSearch:{provider:"tavily",reason,limits}`.
 Reasons are `disabled`, `missing_key`, `unverified_model`, or `ready`.
-The health capability describes the default served alias. Selecting another
-alias still requires its own verification match. `webSearch.models` contains
-`{model,useAdapter,available,reason}` for each supported adapter/base selection;
-clients use the matching `useAdapter` entry for their current selection.
+The health capability describes the served alias. `webSearch.models` contains one
+entry, `{model,available,reason}`, for that alias.
 
 Requests may include `webSearch:{version:1,mode:"off"|"auto"|"required"}`.
 The companion chat frontend now automatically submits `auto` for eligible text;
