@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Acceptance for the 4-bit serving Pod, run from a workstation through the public gateway.
 
-Derived from the 2026-11-14 batch-eight acceptance.
 It assumes a NEW or idle Pod: it never changes Pod configuration and has no
 rollback machinery.
 

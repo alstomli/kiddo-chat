@@ -12,7 +12,7 @@ The frontend automatically enables native `auto` tool mode only for supported no
 
 ## Actual configured-model check
 
-Tests used a temporary loopback-only gateway compiled from this branch against the configured BF16 base model and provider, with a private recording proxy for synthetic prompts. Requests were sequential with the existing stable smoke principal and at least 11 seconds between starts. No production configuration, provider/model selection, parser, performance settings or budgets were changed. Test processes and uploads were removed; public capability metadata was checked unchanged.
+Tests used a temporary loopback-only gateway compiled from this branch against the base model configured at the time (since replaced by the 4-bit base) and provider, with a private recording proxy for synthetic prompts. Requests were sequential with the existing stable smoke principal and at least 11 seconds between starts. No production configuration, provider/model selection, parser, performance settings or budgets were changed. Test processes and uploads were removed; public capability metadata was checked unchanged.
 
 The 28-case matrix covered 14 direct tasks, four clarifications and ten searches, including paraphrases, supplied text, explicit instructions, changing facts, referenced pages and follow-ups. After the initial short-handoff correction, 27/28 tool decisions matched the expected category; 26/28 produced completed nonempty output. These are separate metrics, and neither proves grounded acceptance.
 

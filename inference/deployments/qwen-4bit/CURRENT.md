@@ -1,6 +1,6 @@
 # 4bit current runtime
 
-Accepted **November 20, 2026** on its own Pod (`kdm8qghqezo72e`, since replaced; see [Pod migration](#pod-migration)) by the profile acceptance harness (`scripts/acceptance/acceptance.py --profile 4bit`). All five waves passed at concurrency 6; the near-context wave failed at 7. Raw results stay in the git-ignored `acceptance-results/`; this page holds the sanitized record. No prompts, model outputs or credentials are recorded.
+Accepted **November 20, 2026** on its own Pod (`kdm8qghqezo72e`, since replaced; see [Pod migration](#pod-migration)) by the acceptance harness (`scripts/acceptance/acceptance.py`). All five waves passed at concurrency 6; the near-context wave failed at 7. Raw results stay in the git-ignored `acceptance-results/`; this page holds the sanitized record. No prompts, model outputs or credentials are recorded.
 
 ## Configuration
 
@@ -11,7 +11,7 @@ Accepted **November 20, 2026** on its own Pod (`kdm8qghqezo72e`, since replaced;
 | Release | `0.22.0`, built from [`611fcaf`](https://github.com/alstomli/llm-inference-server/commit/611fcaf5669ddcdd21fd547bf18e03a93e11d219) by the [release run](https://github.com/alstomli/llm-inference-server/actions/runs/44677730887) |
 | Image | `zihan000/qwen-inference@sha256:76d381db56d038f79745f5f36a6f1a2cbaae3d66e922be6a75a4ca8e2c23ec06` |
 | Checkpoint | `RedHatAI/Qwen3.8-27B-INT4` at `71dface38d4cbfa34121f1d446d4a0fa1025f13c`, compressed-tensors W4A16 with vision tower ([ADR 0009](../../../docs/adr/0009-int4-w4a16-for-4bit-profile.md)) |
-| `MODEL_PROFILE` / alias | `4bit` / `qwen-4bit`, no adapter |
+| `MODEL_PROFILE` / alias | `4bit` (ignored by the launcher and gateway, kept so an older image can roll back) / `qwen-4bit` |
 | `MAX_NUM_SEQS` | 6 |
 | Gateway active / waiting | 6 / 18 (derived from `MAX_NUM_SEQS`) |
 | Gateway accepted per minute | 50 (`CHAT_RATE_LIMIT_PER_MINUTE`) |
@@ -38,13 +38,13 @@ Resources at the start of each run: GPU memory 28.6 of 32.6 GB, container RAM ab
 
 ## Web-search verification
 
-Before enabling web search, `qwen-4bit` was checked against the Pod's private vLLM API with the gateway's exact tool schemas and `enable_thinking: false`. All checks passed: automatic `search_web` selection for a current-price question, no tool call for a stable question, a forced named `search_web` call, a `read_page` call with `sourceId: "S1"` after an assistant/tool round trip, at most one call with `parallel_tool_calls: false`, tokenizer counts that include tools (426 vs 83 tokens), `usage.completion_tokens` on every response, and a streamed final answer citing `[S1]` with tools omitted. Failure handling (malformed calls, provider errors, empty results, cancellation) is gateway behavior shared with BF16 and was not re-verified here; the acceptance `tool` wave exercised a live search end to end.
+Before enabling web search, `qwen-4bit` was checked against the Pod's private vLLM API with the gateway's exact tool schemas and `enable_thinking: false`. All checks passed: automatic `search_web` selection for a current-price question, no tool call for a stable question, a forced named `search_web` call, a `read_page` call with `sourceId: "S1"` after an assistant/tool round trip, at most one call with `parallel_tool_calls: false`, tokenizer counts that include tools (426 vs 83 tokens), `usage.completion_tokens` on every response, and a streamed final answer citing `[S1]` with tools omitted. Failure handling (malformed calls, provider errors, empty results, cancellation) is gateway behavior and was not re-verified here; the acceptance `tool` wave exercised a live search end to end.
 
-## Differences from BF16
+## Notes
 
 - The vision row of the mixed wave asks only about the image. The 4-bit model kept following an earlier "reply only 4" instruction when the image question was appended after it, while a plain image question was answered correctly; the wave tests vision, not instruction overriding.
-- Requests to this Pod must not send `useAdapter`: the gateway answers 400 on a profile without an adapter (the frontend already omits it).
-- `deployments/qwen-4bit/config.json` is not needed on the volume; the pinned profile names its model (#66).
+- The gateway answers 400 to a request that carries `useAdapter`; the Chat app does not send it.
+- `deployments/qwen-4bit/config.json` is not needed on the volume; the pinned checkpoint names its model (#66).
 
 ## Deployment history
 
@@ -64,4 +64,4 @@ Updated with this move: `prod` variable `RUNPOD_4BIT_POD_ID`, the Railway Promet
 
 On November 30, 2026 the 4bit workload moved from `stfd3sdb8furvq` to `hdcg60ujvst92a`. The new Pod passed the metrics relay check and the live chat check at 6 active / 18 waiting with the existing chat and metrics tokens, so its image and settings were not copied again. The GPU, data center and volume in the table above are carried over from the previous Pod and were not re-read from the new one. The acceptance figures above were not re-measured.
 
-Updated with this move: `prod` variable `RUNPOD_4BIT_POD_ID`, the Railway Prometheus `RUNPOD_4BIT_POD_ID` (the new target reports up with the `4bit` profile label, and the `bf16` target is still listed) and the hosted qwen-chat `RUNPOD_4BIT_CHAT_URL` on Vercel Production, followed by a Production redeploy; the live site reports the `4bit` model ready. The Grafana deployment check passes for `4bit`. The old Pod was left as it was, neither stopped nor terminated.
+Updated with this move: `prod` variable `RUNPOD_4BIT_POD_ID`, the Railway Prometheus `RUNPOD_4BIT_POD_ID` (the new target reports up with the `4bit` profile label) and the hosted qwen-chat `RUNPOD_4BIT_CHAT_URL` on Vercel Production, followed by a Production redeploy; the live site reports the `4bit` model ready. The Grafana deployment check passes for `4bit`. The old Pod was left as it was, neither stopped nor terminated.
