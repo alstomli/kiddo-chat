@@ -2,6 +2,8 @@
 
 Status: accepted for implementation; hosted rollout is separate.
 
+Superseded by [ADR 0011](0011-serve-one-model-and-remove-the-bf16-profile.md).
+
 ## Decision
 
 Use the existing Supabase Postgres project for new conversations. Keep all
