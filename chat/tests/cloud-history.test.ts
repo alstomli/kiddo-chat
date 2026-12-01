@@ -207,18 +207,18 @@ test('a rejected later history page cannot merge an earlier partial page into th
   store.dispose();
 });
 
-test('edit history saves and retries use only the versioned writer with intact metadata', async () => {
+test('history saves and retries use only the versioned writer with intact metadata', async () => {
   const calls: { name: string; args?: Record<string,unknown> }[] = [];
   const { store } = harness(async (name,args) => {
     calls.push({ name,args });
     if (calls.length === 1) return { data: null,error: { message: 'temporary failure' } };
     return { data: { status: 'saved',revision: 1,evicted: [],usage },error: null };
   });
-  const c = chat(); c.messages = [{ id: 'edit-message',role: 'assistant',content: '',state: 'complete',generatedImage: { version: 2,mode: 'edit',sourceImageId: 'source-message',prompt: 'make it blue',requestId: 'edit-request',status: 'completed' } }];
+  const c = chat(); c.messages = [{ id: 'answer',role: 'assistant',content: 'answer',state: 'complete',docsSources: [{ id: 1,heading: 'Heading',url: 'https://docs.runpod.io/storage/network-volumes' }] }];
   store.stage(c); await turn(); assert.equal(store.entries.get(c.id)?.state,'pending');
   await store.retry(); await turn();
   assert.deepEqual(calls.map(call => call.name),['save_chat_v2','save_chat_v2']);
-  for (const call of calls) { const payload=call.args?.p_payload; assert.ok(isRecord(payload)&&Array.isArray(payload.messages)); assert.deepEqual(payload.messages[0].generatedImage,c.messages[0].generatedImage); }
+  for (const call of calls) { const payload=call.args?.p_payload; assert.ok(isRecord(payload)&&Array.isArray(payload.messages)); assert.deepEqual(payload.messages[0].docsSources,c.messages[0].docsSources); }
   assert.equal(calls[0].args?.p_operation,calls[1].args?.p_operation);
   assert.equal(store.entries.get(c.id)?.state,'saved'); store.dispose();
 });

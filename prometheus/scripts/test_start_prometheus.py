@@ -26,14 +26,9 @@ class StartupTests(unittest.TestCase):
                                   'FLUX2_METRICS_TARGET', 'FLUX2_METRICS_TOKEN', 'FLUX2_ALERT_RULES')}
             env.update(variables)
             result = subprocess.run([SHELL, '-c', source], env=env, text=True, capture_output=True)
-            config = (root / 'prometheus.yml').read_text() if (root / 'prometheus.yml').exists() else ''
+            config = (root / 'prometheus.yml').read_text().replace(root.as_posix(), '/tmp') if (root / 'prometheus.yml').exists() else ''
             token = root / 'metrics-token'
             mode = stat.S_IMODE(token.stat().st_mode) if token.exists() else None
-            flux_token = root / 'flux2-metrics-token'
-            if flux_token.exists():
-                self.assertEqual(flux_token.read_text(), variables['FLUX2_METRICS_TOKEN'])
-                if os.name != 'nt':
-                    self.assertEqual(stat.S_IMODE(flux_token.stat().st_mode), 0o600)
             if result.returncode == 0 and os.environ.get('PROMTOOL'):
                 checked = subprocess.run([os.environ['PROMTOOL'], 'check', 'config', str(root / 'prometheus.yml')],
                                          text=True, capture_output=True)
@@ -114,46 +109,28 @@ class StartupTests(unittest.TestCase):
                 text = (root / name).read_text(encoding='utf-8')
                 self.assertEqual(pod_id.findall(text), [])
 
-    def test_flux_job_keeps_pod_targets_and_separates_credentials(self):
-        variables = {'RUNPOD_METRICS_TOKEN': 'chat-secret-' + 'x' * 40,
-                     'RUNPOD_4BIT_POD_ID': 'fourbitpod1', 'RUNPOD_BF16_POD_ID': 'bf16pod2',
-                     'FLUX2_METRICS_TARGET': 'images-8889.proxy.runpod.net',
-                     'FLUX2_METRICS_TOKEN': 'image-secret-' + 'y' * 40,
-                     'FLUX2_ALERT_RULES': Path(__file__).parent.parent.joinpath('rules/flux2-alerts.yml').read_text()}
-        result, config, _ = self.render(variables)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(re.findall(r'- "([^"]+)"', config),
-                         ['fourbitpod1-8889.proxy.runpod.net', 'bf16pod2-8889.proxy.runpod.net',
-                          'images-8889.proxy.runpod.net'])
-        self.assertEqual(config.count('job_name: vllm'), 1)
-        self.assertEqual(config.count('job_name: flux2'), 1)
-        chat, flux = config.split('  - job_name: flux2')
-        self.assertIn('/metrics-token', chat)
-        self.assertNotIn('/flux2-metrics-token', chat)
-        self.assertIn('/flux2-metrics-token', flux)
-        self.assertIn('/flux2-alerts.yml', config)
-        self.assertEqual(chat.count('profile:'), 2)
-        self.assertNotIn('profile', flux)
-        self.assertIn('rule_files:', chat)
-        for secret in (variables['RUNPOD_METRICS_TOKEN'], variables['FLUX2_METRICS_TOKEN']):
-            self.assertNotIn(secret, config + result.stdout + result.stderr)
-
-    def test_partial_invalid_or_reused_flux_credentials_fail_closed(self):
-        base = {'RUNPOD_METRICS_TOKEN': 'x' * 64, 'RUNPOD_4BIT_POD_ID': 'fourbitpod1'}
-        invalid = [
+    def test_old_flux2_variables_are_ignored_and_change_nothing(self):
+        base = {'RUNPOD_METRICS_TOKEN': 'chat-secret-' + 'x' * 40,
+                'RUNPOD_4BIT_POD_ID': 'fourbitpod1', 'RUNPOD_BF16_POD_ID': 'bf16pod2'}
+        _, expected, _ = self.render(base)
+        leftovers = [
+            {'FLUX2_METRICS_TARGET': 'images-8889.proxy.runpod.net',
+             'FLUX2_METRICS_TOKEN': 'image-secret-' + 'y' * 40,
+             'FLUX2_ALERT_RULES': 'groups: []'},
+            # Values that the old startup script rejected must no longer fail startup.
+            {'FLUX2_METRICS_TARGET': 'https://not-a-hostname/metrics', 'FLUX2_METRICS_TOKEN': 'short'},
             {'FLUX2_METRICS_TARGET': 'flux.example'},
-            {'FLUX2_METRICS_TOKEN': 'y' * 64},
-            {'FLUX2_METRICS_TARGET': 'flux.example', 'FLUX2_METRICS_TOKEN': 'short'},
-            {'FLUX2_METRICS_TARGET': 'flux.example', 'FLUX2_METRICS_TOKEN': 'x' * 64},
+            {'FLUX2_METRICS_TOKEN': base['RUNPOD_METRICS_TOKEN']},
         ]
-        invalid += [{'FLUX2_METRICS_TARGET': target, 'FLUX2_METRICS_TOKEN': 'y' * 64}
-                    for target in ('https://flux.example/metrics', 'a.example,b.example',
-                                   'flux.example:8889', 'flux.example\n  evil: true', 'x;echo bad')]
-        for extra in invalid:
-            with self.subTest(extra=extra):
+        for extra in leftovers:
+            with self.subTest(extra=sorted(extra)):
                 result, config, _ = self.render({**base, **extra})
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(config, '')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(config, expected)
+                self.assertEqual(config.count('job_name:'), 1)
+                self.assertNotIn('rule_files:', config)
+                for value in extra.values():
+                    self.assertNotIn(value, config + result.stdout + result.stderr)
 
 
 if __name__ == '__main__':
