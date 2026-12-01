@@ -1,6 +1,6 @@
 # Cloud history release and operations
 
-This runbook describes the current source requirements; it does not establish which migrations are installed in any hosted project. See the [accepted design](../../docs/adr/0002-bound-cloud-history-in-the-test-project.md), [account setup](accounts.md), and [image operations](image-generation.md).
+This runbook describes the current source requirements; it does not establish which migrations are installed in any hosted project. See the [accepted design](../../docs/adr/0002-bound-cloud-history-in-the-test-project.md) and [account setup](accounts.md).
 
 ## Migration order
 
