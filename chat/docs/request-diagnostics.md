@@ -10,7 +10,7 @@ Diagnostic metadata travels in `X-Chat-Diagnostics`; the proxy forwards only a v
 
 The diagnostics integration test uses a fake model; its tokenizer/usage counts validate transport and UI plumbing, not the real model's tokenization. When Docker is unavailable, build the Go gateway (`go build -trimpath -o chat-gateway ./cmd/chat-gateway` in `inference/gateway`), set `CHAT_GATEWAY_BINARY` to that executable and `CHAT_TEST_FIXTURE_PYTHON` to a Python 3 interpreter (the fixture needs only its standard library), then run `node scripts/integration.mjs`. Without that variable the test uses the existing Docker fixture. Both paths are localhost-only from the host, opt in to diagnostics explicitly, and clean up their processes after testing.
 
-### Measure responsiveness (learning stage 2)
+## Measure responsiveness
 
 Request diagnostics now includes browser and gateway durations, and Copy record / CSV exports include the same fields. Browser measurements use `performance.now()` from the accepted Send handler invocation, including local validation/history fitting and the Next.js proxy path:
 
@@ -25,11 +25,7 @@ Start with the [manual pilot worksheet](responsiveness-pilot.md). Deploy the gat
 For optional real-browser assertions during `node scripts/integration.mjs`, set `CHAT_TEST_PLAYWRIGHT` to the absolute path of an installed Playwright `index.mjs`. Use its installed Chromium, or set `CHAT_TEST_BROWSER_CHANNEL=msedge` (or `chrome`) for an existing browser. The isolated headless browser signs in only to the local fake-model test app, verifies that two conversations stream together, Stop cancels only the selected reply, the other reply completes, and timing records stay with their replies. No browser package is needed for the default HTTP integration test.
 
 
-## Hosted request budget
-
-On Vercel the application deadline is 240 seconds from chat-route entry, including authentication, body validation, gateway readiness, queueing and generation. The gateway receives the remaining budget; diagnostics describe that effective budget rather than the original longer browser preference. A shorter requested timeout or web-search cap takes precedence. Local custom timeouts remain available. The platform route limit remains 300 seconds to leave cancellation/response headroom.
-
-### Exact model requests and responses
+## Exact model requests and responses
 
 When diagnostics is enabled, **Model request trace** groups exact requests by Chat, Planning 1–4, and Final answer. Expand each message to inspect its system/user/assistant/tool role and exact associated text, including tool schemas/choice, arguments and results. Snapshots are immutable and captured after fitting at the actual model send boundary. Model, max tokens, temperature, effective settings, available response text/tool calls, usage, finish reasons and bounded failures are included. Image parts retain associated text and show a binary placeholder. Hidden reasoning fields are excluded; visible model response text is preserved, including failed or length-limited planning responses.
 
@@ -41,4 +37,3 @@ Each request permits 32 MiB of decoded JSON records. The conservative budget all
 
 The tab retains up to eight full traces and 96 MiB using conservative UTF-8 plus UTF-16 accounting. Older full traces and partial buffers are visibly evicted; up to 100 measurement summaries remain. Plain text rendering prevents tool excerpts from becoming executable markup. Full JSON export preserves the exact captured records, completion status and received partial text.
 
-Validation: synthetic tests cover fitted ordinary requests, native tool/final-system rewrites, Unicode/coalesced chunks, malformed/cross-request/unsolicited events, failure status, partial receipt and eviction. A single focused private real-model sample completed both the original price question and its contextual follow-up with complete traces matching every actual model request; final answers and usage were received. The follow-up used 335 planner tokens in that sample, so this does not establish deterministic reproduction of the earlier 512-token failure. The 2048 cap and aggregate reserve are verified independently by synthetic tests. Browser acceptance remains incomplete: local fixture connections timed out despite the dev server becoming ready. No production deployment was performed.

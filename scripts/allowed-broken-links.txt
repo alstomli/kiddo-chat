@@ -1,1 +1,0 @@
-docs/reports/2026-11-02-responsiveness-pilot.md ../../images-in-chat/responsiveness-pilot-2026-11-02.png

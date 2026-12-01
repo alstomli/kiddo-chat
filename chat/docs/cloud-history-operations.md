@@ -344,31 +344,6 @@ intact. Any destructive schema rollback or backup restore needs a protected back
 explicit data-loss review, and release approval. There is no guaranteed lossless
 rollback once deletion/eviction or post-backup writes have occurred.
 
-## BF16-only model writes
-
-Superseded by [4-bit model writes](#4-bit-model-writes) once `202611190001_4bit_history.sql` is applied.
-
-After the web-search metadata migration, apply `202611100002_bf16_only.sql`.
-The payload cleaner accepts the BF16 model ID and rejects explicitly unsupported
-conversation or assistant-answer IDs. Missing optional model metadata remains
-accepted. Existing rows and earlier migration files remain unchanged. The frontend
-omits explicit unsupported histories from local cache, cloud listings, and loaded
-message pages. Hidden cloud rows still count against the account storage quota;
-this update does not delete them or stop any model service.
-
-## 4-bit model writes
-
-Superseded by [4-bit-only history](#4-bit-only-history) once `202612010001_4bit_only_history.sql` is applied.
-
-Apply `202611190001_4bit_history.sql` before activating a frontend that saves
-4-bit chats. It replaces only the payload cleaner: it now accepts the `4bit` and
-`bf16` model IDs and still rejects any other explicit conversation or answer
-model ID. It changes no table, row, quota or RPC, and is safe to reapply. Rows
-already tagged `4bit` from the earlier AWQ model are untouched; the frontend shows
-them again under the 4-bit model. Conversations and answers saved without a model
-tag still load as BF16. Without this migration, the first 4-bit save is rejected
-and that browser pauses cloud saving (chats stay local until Retry succeeds).
-
 ## 4-bit-only history
 
 `202612010001_4bit_only_history.sql` makes cloud history hold only 4-bit chats.

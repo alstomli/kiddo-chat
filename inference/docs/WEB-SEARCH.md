@@ -9,11 +9,12 @@ sent to Tavily; snippets and extracted text are sent to the private model.
 
 ## Capability gate and compatibility status
 
-**The deployed Qwen model, chat template and tool parser have not
-been tested by this change. Keep web search disabled until controlled serving
-verification succeeds.** Local HTTP fixtures verify the OpenAI wire contract,
-not model quality or actual parser compatibility. Current deployment defaults
-remain unchanged. This change does not deploy, publish an image, or call models.
+The 4-bit model, alias `qwen-4bit` with the `qwen3_xml` parser, was verified against
+the Pod's private vLLM API and has web search enabled on the live Pod; see its
+[runtime snapshot](../deployments/qwen-4bit/CURRENT.md). **Any other model, chat
+template or tool parser is untested: keep web search disabled for it until
+controlled serving verification succeeds.** Local HTTP fixtures verify the OpenAI
+wire contract, not model quality or actual parser compatibility.
 
 Enable only after verifying the exact served alias with:
 

@@ -10,8 +10,7 @@ gateway in this source read no profile setting, so `MODEL_PROFILE` is ignored. R
 until a release built from this source is deployed and rollback to `0.22.0` is no longer wanted.
 
 See the [dated runtime snapshot](deployments/qwen-4bit/CURRENT.md) for the live Pod's
-configuration. Dated verification files describe historical deployments; they do not
-define current deployment targets.
+configuration.
 
 ## CI and image releases
 
@@ -123,11 +122,7 @@ The private chat contract requires a gateway bearer token followed by one canoni
 
 Account limits can be configured at process startup: `CHAT_USER_MAX_CONCURRENT=1`, `CHAT_USER_MAX_WAITING=1`, and `CHAT_USER_RATE_LIMIT_PER_MINUTE=6`. All must be integers within the corresponding configured global limits; active/rate must be positive and waiting may be zero. Global ceilings remain unchanged. All state is process-local and lazily pruned on admission/release; run exactly one gateway worker per Pod. Restart clears its rate window and reservations. Separate Pods have independent budgets. See [the quota decision](../docs/adr/0001-admit-accounts-at-the-gateway-with-frontend-verified-identity.md).
 
-Quota rollout order: deploy this gateway temporarily with explicit `CHAT_REQUIRE_USER_ID=false` only for old callers; missing identities share one bounded legacy account while malformed identities still fail 400. Then deploy the matching frontend that forwards verified identity. Its chat/status routes fail 503 unless health confirms version 1 **and enforcement true**, so hold frontend traffic activation until the gateway is restarted with `CHAT_REQUIRE_USER_ID=true` (the default) and verified. This sequence can produce temporary 503 during the transition; compatibility is not a frontend bypass. Re-enable traffic only after strict health and an authenticated streamed request succeed for the Pod. Normal rollback retains strict enforcement with a compatible frontend, or disables chat. Reverting to an old frontend plus temporary gateway compatibility is an explicit operator security tradeoff, not the default rollback; never silently disable enforcement.
-
 The direct `scripts/check-chat-deployment.py` checker verifies strict quota capability before sending inference. It sends stable trusted service principal `00000000-0000-4000-8000-000000000001` by default; override using `--user-id` or `CHAT_CHECK_USER_ID` with a canonical UUID. This principal is a trusted bearer-holder smoke-check identity, shares the ordinary account budget across checker runs, and is not an anonymous bypass or a real end-user identity. Do not rotate IDs to evade the rate limit.
-
-For rollout, build a new immutable image release and set the Pod's `MAX_NUM_SEQS` explicitly to a value from 2 through 8; the launcher and gateway refuse to start with `1` or any other value outside that range, so remove an old `MAX_NUM_SEQS=1` override before deploying. Deploy the companion frontend for specific queue/rate/timeout messages. Existing hosting/proxy execution limits also bound how long a request can wait; on Vercel the chat route declares 300 seconds total, including waiting. Deployment/restart and live GPU validation require separate approval. Local HTTP tests use a fake model and do not establish GPU batching performance.
 
 ## Access securely
 
@@ -177,7 +172,7 @@ the chat and startup tests remain under `scripts/` and run in the inference imag
 
 The updated frontend can send a `settings` object with `inputCharacters`, `outputTokens`, `contextTokens`, `historyMessages`, `historyBytes`, `requestBytes`, `timeoutSeconds`, and `safetyTokens`. These preferences lower the deployment ceilings in `gateway/config.go`; they cannot raise vLLM capacity. The gateway enforces character, byte, history, token, and timeout budgets and forwards only model generation options to vLLM. The newest input character count follows browser UTF-16 length; history/request sizes use UTF-8 bytes. Output plus safety reserve must leave input space. Generation timeout covers FIFO queue wait, model-capacity verification, tokenization, upstream prefill, and streaming, and cancellation releases gateway capacity.
 
-Authenticated `/health` includes `settingsVersion: 1` and `limits`. Its context ceiling is the smaller of the gateway configuration, its application ceiling, and the running model's `max_model_len` from private `/v1/models`. The model capacity is rechecked per request. If capacity cannot be verified, readiness/generation fails instead of guessing. Rebuild/restart the gateway and deploy the matching frontend together; older gateways do not support these controls. Live smoke tests on November 1, 2026 verified output truncation at 128 tokens, input rejection with a 5-character limit, old-exchange trimming with a 512-token context budget, and rejection above the deployed 40,960-token ceiling. The published image also passed 10 gateway and 8 startup checks.
+Authenticated `/health` includes `settingsVersion: 1` and `limits`. Its context ceiling is the smaller of the gateway configuration, its application ceiling, and the running model's `max_model_len` from private `/v1/models`. The model capacity is rechecked per request. If capacity cannot be verified, readiness/generation fails instead of guessing. Rebuild/restart the gateway and deploy the matching frontend together; older gateways do not support these controls.
 
 ### Image attachments
 
