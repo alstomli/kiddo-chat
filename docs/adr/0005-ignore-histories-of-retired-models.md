@@ -2,6 +2,8 @@
 
 Status: accepted.
 
+Superseded by [ADR 0011](0011-serve-one-model-and-remove-the-bf16-profile.md).
+
 ## Decision
 
 A stored conversation, or an assistant answer in it, tagged with a model that is no
