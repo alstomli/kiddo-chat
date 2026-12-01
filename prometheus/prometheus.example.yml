@@ -12,7 +12,3 @@ scrape_configs:
           - "4bit-pod-8889.proxy.runpod.net"
         labels:
           profile: "4bit"
-      - targets:
-          - "bf16-pod-8889.proxy.runpod.net"
-        labels:
-          profile: "bf16"
