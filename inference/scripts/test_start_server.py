@@ -490,14 +490,20 @@ def hf_hub_download(model_id, filename, revision, local_dir):
         self.assertTrue(state['complete'])
         self.assertEqual(state['revision'], PINNED_4BIT)
         self.assertEqual(state['quantization'], 'compressed-tensors W4A16')
-        request = Request(f'http://127.0.0.1:{self.chat_port}/v1/chat/completions', method='POST',
-                          data=json.dumps({'messages': [{'role': 'user', 'content': 'hi'}], 'stream': True,
-                                           'useAdapter': True}).encode(),
-                          headers={'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json',
-                                   'X-Chat-User-ID': 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'})
-        with self.assertRaises(HTTPError) as rejected:
-            urlopen(request, timeout=5)
-        self.assertEqual(rejected.exception.code, 400)
+        self.assertNotIn('adapterToggleAvailable', health)
+        self.assertNotIn('useAdapter', health['webSearch']['models'][0])
+        codes = {}
+        for name, extra in (('without useAdapter', {}), ('with useAdapter', {'useAdapter': False})):
+            request = Request(f'http://127.0.0.1:{self.chat_port}/v1/chat/completions', method='POST',
+                              data=json.dumps({'messages': [{'role': 'user', 'content': 'hi'}], 'stream': True,
+                                               **extra}).encode(),
+                              headers={'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json',
+                                       'X-Chat-User-ID': 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'})
+            with self.assertRaises(HTTPError) as rejected:
+                urlopen(request, timeout=5)
+            codes[name] = rejected.exception.code
+        self.assertEqual(codes, {'without useAdapter': 503, 'with useAdapter': 400},
+                         'The same request passes validation and only fails at the fake tokenizer; useAdapter alone makes it a 400')
         self.assertIn(b'vllm:num_requests_running', self.ready(self.port, True))
 
     def test_keeps_cpu_kv_offload_and_the_tool_parser(self):
