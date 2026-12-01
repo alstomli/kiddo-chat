@@ -1,107 +1,106 @@
 package gateway
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestBF16DefaultsAndRejectedProfiles(t *testing.T) {
-	defaults := DefaultConfig()
-	if defaults.ModelProfile != "bf16" || defaults.Model != "qwen-bf16" {
-		t.Fatalf("unexpected default model/profile: %q %q", defaults.Model, defaults.ModelProfile)
-	}
-	for _, profile := range []string{"4BIT", "unknown", ""} {
-		t.Run(profile, func(t *testing.T) {
-			c := testConfig()
-			c.ModelProfile = profile
-			g, err := New(c)
-			if g != nil {
-				g.Close()
-			}
-			if err == nil {
-				t.Fatalf("unsupported profile %q accepted", profile)
-			}
-			t.Setenv("MODEL_PROFILE", profile)
-			t.Setenv("CHAT_TOKEN_FILE", filepath.Join(t.TempDir(), "missing-token"))
-			if _, err := ConfigFromEnv(); err == nil || !strings.Contains(err.Error(), "MODEL_PROFILE") {
-				t.Fatalf("profile must be rejected before reading tokens or starting services: %v", err)
-			}
-		})
-	}
-}
-
-func fourBitEnvironment(t *testing.T) {
+func gatewayEnvironment(t *testing.T) {
 	t.Helper()
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(tokenFile, []byte(strings.Repeat("t", 48)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"SERVED_MODEL_NAME", "LORA_ADAPTER_PATH", "VLLM_BASE_MODEL_NAME", "MAX_NUM_SEQS", "CHAT_MAX_CONCURRENT", "CHAT_MAX_WAITING"} {
+	for _, key := range []string{"MODEL_PROFILE", "SERVED_MODEL_NAME", "LORA_ADAPTER_PATH", "VLLM_BASE_MODEL_NAME", "MAX_NUM_SEQS", "CHAT_MAX_CONCURRENT", "CHAT_MAX_WAITING"} {
 		t.Setenv(key, "")
 		os.Unsetenv(key)
 	}
 	t.Setenv("CHAT_TOKEN_FILE", tokenFile)
-	t.Setenv("MODEL_PROFILE", "4bit")
 	t.Setenv("CHAT_IMAGE_INPUT_ENABLED", "true")
 }
 
-func TestFourBitEnvironmentServesItsOwnAliasWithoutAdapter(t *testing.T) {
-	fourBitEnvironment(t)
+func healthModel(t *testing.T, c Config, alias string) string {
+	t.Helper()
+	_, server := testGateway(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			io.WriteString(w, `{"data":[{"id":"`+alias+`","max_model_len":40960}]}`)
+			return
+		}
+		basicUpstream(w, r)
+	}))
+	r, _ := http.NewRequest("GET", server.URL+"/health", nil)
+	r.Header.Set("Authorization", "Bearer "+c.Token)
+	response, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var health struct{ Model string }
+	if err := json.NewDecoder(response.Body).Decode(&health); err != nil || response.StatusCode != 200 {
+		t.Fatalf("health status %d: %v", response.StatusCode, err)
+	}
+	return health.Model
+}
+
+func TestDefaultConfigServesTheFourBitAlias(t *testing.T) {
+	if model := healthModel(t, testConfig(), "qwen-4bit"); model != "qwen-4bit" {
+		t.Fatalf("default alias: %q", model)
+	}
+}
+
+func TestProfileAndAdapterSettingsDoNotChangeTheServedAlias(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		values map[string]string
+	}{
+		{"no settings", nil},
+		{"profile 4bit", map[string]string{"MODEL_PROFILE": "4bit"}},
+		{"profile bf16", map[string]string{"MODEL_PROFILE": "bf16"}},
+		{"profile unknown", map[string]string{"MODEL_PROFILE": "unknown"}},
+		{"adapter settings", map[string]string{"MODEL_PROFILE": "bf16", "LORA_ADAPTER_PATH": "fixture-adapter", "VLLM_BASE_MODEL_NAME": "qwen-bf16-base"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gatewayEnvironment(t)
+			for key, value := range tc.values {
+				t.Setenv(key, value)
+			}
+			c, err := ConfigFromEnv()
+			if err != nil {
+				t.Fatalf("settings must be accepted and ignored: %v", err)
+			}
+			if model := healthModel(t, c, "qwen-4bit"); model != "qwen-4bit" {
+				t.Fatalf("served alias: %q", model)
+			}
+		})
+	}
+}
+
+func TestServedModelNameOverridesTheDefaultAlias(t *testing.T) {
+	gatewayEnvironment(t)
+	t.Setenv("SERVED_MODEL_NAME", "custom-alias")
+	c, err := ConfigFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model := healthModel(t, c, "custom-alias"); model != "custom-alias" {
+		t.Fatalf("served alias: %q", model)
+	}
+}
+
+func TestEnvironmentFollowsEngineConcurrencyAndImageSetting(t *testing.T) {
+	gatewayEnvironment(t)
 	t.Setenv("MAX_NUM_SEQS", "5")
 	c, err := ConfigFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ModelProfile != "4bit" || c.Model != "qwen-4bit" || c.BaseModel != "" || !c.ImageInput {
-		t.Fatalf("4bit profile settings: %+v", c)
-	}
-	if c.Concurrency != 5 || c.QueueLimit != 15 {
-		t.Fatalf("4bit admission must follow its concurrency: %d active, %d waiting", c.Concurrency, c.QueueLimit)
-	}
-	g, err := New(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	g.Close()
-}
-
-func TestFourBitRefusesAdapterSettings(t *testing.T) {
-	for _, key := range []string{"LORA_ADAPTER_PATH", "VLLM_BASE_MODEL_NAME"} {
-		t.Run(key, func(t *testing.T) {
-			fourBitEnvironment(t)
-			t.Setenv(key, "configured")
-			if _, err := ConfigFromEnv(); err == nil || !strings.Contains(err.Error(), "adapter") {
-				t.Fatalf("4bit must refuse %s: %v", key, err)
-			}
-		})
-	}
-	c := testConfig()
-	c.ModelProfile, c.Model, c.BaseModel = "4bit", "qwen-4bit", "qwen-4bit-base"
-	if g, err := New(c); err == nil {
-		g.Close()
-		t.Fatal("4bit gateway accepted an adapter base alias")
-	}
-}
-
-func TestBF16EnvironmentKeepsExplicitBaseAndAdapterAliases(t *testing.T) {
-	tokenFile := filepath.Join(t.TempDir(), "token")
-	if err := os.WriteFile(tokenFile, []byte(strings.Repeat("t", 48)), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CHAT_TOKEN_FILE", tokenFile)
-	t.Setenv("MODEL_PROFILE", "bf16")
-	t.Setenv("SERVED_MODEL_NAME", "custom-bf16-adapter")
-	t.Setenv("LORA_ADAPTER_PATH", "fixture-adapter")
-	t.Setenv("VLLM_BASE_MODEL_NAME", "custom-bf16-base")
-	t.Setenv("CHAT_IMAGE_INPUT_ENABLED", "true")
-	c, err := ConfigFromEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Model != "custom-bf16-adapter" || c.BaseModel != "custom-bf16-base" || !c.ImageInput {
-		t.Fatalf("BF16 adapter/base/image settings lost: %+v", c)
+	if !c.ImageInput || c.Concurrency != 5 || c.QueueLimit != 15 {
+		t.Fatalf("admission must follow the engine and keep image input: %+v", c)
 	}
 	g, err := New(c)
 	if err != nil {
@@ -115,7 +114,7 @@ func TestBoundedCapacityEnvironment(t *testing.T) {
 	if err := os.WriteFile(token, []byte(strings.Repeat("t", 48)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"MODEL_PROFILE", "MAX_NUM_SEQS", "CHAT_MAX_CONCURRENT", "CHAT_MAX_WAITING", "CHAT_RATE_LIMIT_PER_MINUTE", "CHAT_USER_MAX_CONCURRENT", "CHAT_USER_MAX_WAITING", "CHAT_USER_RATE_LIMIT_PER_MINUTE"} {
+	for _, key := range []string{"MAX_NUM_SEQS", "CHAT_MAX_CONCURRENT", "CHAT_MAX_WAITING", "CHAT_RATE_LIMIT_PER_MINUTE", "CHAT_USER_MAX_CONCURRENT", "CHAT_USER_MAX_WAITING", "CHAT_USER_RATE_LIMIT_PER_MINUTE"} {
 		t.Setenv(key, "")
 		os.Unsetenv(key)
 	}

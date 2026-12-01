@@ -348,7 +348,7 @@ func TestWebToolCapsAndEvidenceLimit(t *testing.T) {
 	w := httptest.NewRecorder()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	run := webRun{s: &chatState{gateway: g, w: w}, ctx: ctx, model: "qwen-bf16", read: map[string]bool{}, workDeadline: time.Now().Add(time.Minute)}
+	run := webRun{s: &chatState{gateway: g, w: w}, ctx: ctx, model: "qwen-4bit", read: map[string]bool{}, workDeadline: time.Now().Add(time.Minute)}
 	text, e := run.evidenceText(strings.Repeat("e", 8000), 1500)
 	if e != nil || len(text) != 1500 || run.evidence != 1500 {
 		t.Fatalf("%d %d %v", len(text), run.evidence, e)
@@ -369,44 +369,37 @@ func TestWebToolCapsAndEvidenceLimit(t *testing.T) {
 	}
 }
 
-func TestWebCapabilityProfilesAndStrictValidation(t *testing.T) {
-	c := webConfig(&fakeWeb{})
-	c.Model = "adapter"
-	c.BaseModel = "base"
-	c.WebSearchVerifiedModel = "base"
-	g, e := New(c)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer g.Close()
-	if g.webReason("adapter") != "unverified_model" || g.webReason("base") != "ready" {
-		t.Fatal("model gate mismatch")
-	}
-	g.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		w := httptest.NewRecorder()
-		if r.URL.Path == "/v1/models" {
-			io.WriteString(w, `{"data":[{"id":"adapter","parent":"base","max_model_len":40960},{"id":"base","max_model_len":40960}]}`)
-		} else {
-			basicUpstream(w, r)
-		}
-		return w.Result(), nil
-	})
-	r, _ := http.NewRequest("GET", "http://gateway/health", nil)
-	r.Header.Set("Authorization", "Bearer "+c.Token)
-	w := httptest.NewRecorder()
-	g.ServeHTTP(w, r)
-	var result struct {
-		WebSearchAvailable bool `json:"webSearchAvailable"`
-		WebSearch          struct {
-			Models []struct {
-				Model      string `json:"model"`
-				UseAdapter bool   `json:"useAdapter"`
-				Available  bool   `json:"available"`
-			} `json:"models"`
-		} `json:"webSearch"`
-	}
-	if json.Unmarshal(w.Body.Bytes(), &result) != nil || result.WebSearchAvailable || len(result.WebSearch.Models) != 2 || result.WebSearch.Models[0].Available || !result.WebSearch.Models[1].Available || result.WebSearch.Models[1].UseAdapter {
-		t.Fatal(w.Body.String())
+func TestWebCapabilityFollowsTheVerifiedAliasAndStrictValidation(t *testing.T) {
+	for _, tc := range []struct {
+		verified, reason string
+		available        bool
+	}{{"qwen-4bit", "ready", true}, {"other-alias", "unverified_model", false}} {
+		t.Run(tc.verified, func(t *testing.T) {
+			c := webConfig(&fakeWeb{})
+			c.WebSearchVerifiedModel = tc.verified
+			_, server := testGateway(t, c, http.HandlerFunc(basicUpstream))
+			r, _ := http.NewRequest("GET", server.URL+"/health", nil)
+			r.Header.Set("Authorization", "Bearer "+c.Token)
+			response, e := http.DefaultClient.Do(r)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer response.Body.Close()
+			raw, _ := io.ReadAll(response.Body)
+			var result struct {
+				WebSearchAvailable bool `json:"webSearchAvailable"`
+				WebSearch          struct {
+					Models []map[string]any `json:"models"`
+				} `json:"webSearch"`
+			}
+			if json.Unmarshal(raw, &result) != nil || result.WebSearchAvailable != tc.available || len(result.WebSearch.Models) != 1 {
+				t.Fatal(string(raw))
+			}
+			entry := result.WebSearch.Models[0]
+			if _, exists := entry["useAdapter"]; exists || entry["model"] != "qwen-4bit" || entry["available"] != tc.available || entry["reason"] != tc.reason {
+				t.Fatalf("web-search model entry: %+v", entry)
+			}
+		})
 	}
 	for _, raw := range []string{`null`, `{"version":2,"mode":"auto"}`, `{"version":1,"mode":"auto","sources":[]}`, `{"mode":"off"}`} {
 		var value map[string]any
