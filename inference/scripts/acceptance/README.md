@@ -6,8 +6,8 @@ It replaces the one-off `.tools/batch8-rollout-20261114` harness. The live-Pod l
 
 ## Prerequisites
 
-- `RUNPOD_API_KEY` in the repo `.env`.
-- The gateway token in `.secrets/4bit-chat-token`, or pass `--token-file`.
+- `RUNPOD_API_KEY` in `inference/.env`. Unlike the deploy script, the acceptance harness reads only that file, not the process environment.
+- The gateway token in `inference/.secrets/4bit-chat-token`, or pass `--token-file`.
 - `aiohttp`, which is imported by `scripts/benchmark-capacity.py` (the harness uses its SSE parser and percentile helper).
 
 ## Run

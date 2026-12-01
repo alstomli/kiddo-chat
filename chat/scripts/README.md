@@ -1,6 +1,6 @@
 # Check scripts
 
-Node scripts that exercise the chat app and its history database. Run from the repository root. None of them contact hosted Supabase, a model provider or a deployment; they use local fixtures only. `npm test` and `npm run typecheck` do not run them.
+Node scripts that exercise the chat app and its history database. Run from the `chat/` folder, the one holding `package.json`, as `node scripts/<name>.mjs`. None of them contact hosted Supabase, a model provider or a deployment; they use local fixtures only. `npm test` and `npm run typecheck` do not run them.
 
 Browser checks need Playwright. Set `CHAT_TEST_PLAYWRIGHT` to the absolute path of an installed Playwright `index.mjs` (without it, `playwright-core` is imported). `CHAT_TEST_BROWSER_CHANNEL=msedge` or `chrome` selects an installed browser. `CHAT_TEST_SCREENSHOT_DIR` overrides where screenshots are written.
 
@@ -8,7 +8,7 @@ Browser checks need Playwright. Set `CHAT_TEST_PLAYWRIGHT` to the absolute path 
 
 Starts the app against fixtures and runs the HTTP protocol, account, quota and queue checks, then calls the other `check-*` modules below when their environment is set.
 
-- `CHAT_TEST_FIXTURE_PYTHON`: Python executable with `httpx`, `fastapi` and `uvicorn` for the fake model; without it the Docker fixture is used. Required for the image input check.
+- `CHAT_TEST_FIXTURE_PYTHON`: Python 3 executable that runs the fake model and starts the real Go gateway, which needs `CHAT_GATEWAY_BINARY`, the path of an executable built from `inference/gateway` (the default `/usr/local/bin/chat-gateway` exists only in the Docker image). Without `CHAT_TEST_FIXTURE_PYTHON` the Docker fixture is used. Required for the image input check.
 - `CHAT_TEST_FIXTURE_ROOT`, `CHAT_TEST_WEBPACK`, `CHAT_TEST_IMAGE_INPUT`, `CHAT_TEST_BROWSER_QUOTAS_ONLY`: optional switches for the fixture location, bundler, image input check and browser-quota-only runs.
 - With `CHAT_TEST_PLAYWRIGHT` set, it also runs `check-accounts`, `check-cloud-history` and `check-browser-timings`, pausing 60 seconds between them so the gateway's global rate window expires.
 

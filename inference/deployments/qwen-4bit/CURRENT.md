@@ -11,7 +11,7 @@ Accepted **November 20, 2026** on its own Pod (`kdm8qghqezo72e`, since replaced;
 | Release | `0.22.0`, built from [`611fcaf`](https://github.com/alstomli/llm-inference-server/commit/611fcaf5669ddcdd21fd547bf18e03a93e11d219) by the [release run](https://github.com/alstomli/llm-inference-server/actions/runs/44677730887) |
 | Image | `zihan000/qwen-inference@sha256:76d381db56d038f79745f5f36a6f1a2cbaae3d66e922be6a75a4ca8e2c23ec06` |
 | Checkpoint | `RedHatAI/Qwen3.8-27B-INT4` at `71dface38d4cbfa34121f1d446d4a0fa1025f13c`, compressed-tensors W4A16 with vision tower ([ADR 0009](../../../docs/adr/0009-int4-w4a16-for-4bit-profile.md)) |
-| `MODEL_PROFILE` / alias | `4bit` (ignored by the launcher and gateway, kept so an older image can roll back) / `qwen-4bit` |
+| `MODEL_PROFILE` / alias | `4bit` (required by release `0.22.0`: its launcher defaults a missing value to `bf16` and its gateway reads it; merged source ignores it, so only a release built from it can do without it) / `qwen-4bit` |
 | `MAX_NUM_SEQS` | 6 |
 | Gateway active / waiting | 6 / 18 (derived from `MAX_NUM_SEQS`) |
 | Gateway accepted per minute | 50 (`CHAT_RATE_LIMIT_PER_MINUTE`) |
@@ -24,7 +24,7 @@ The Pod's settings come from its environment, not this page: concurrency is set 
 
 ## Acceptance
 
-Each wave sends exactly `concurrency` known-answer requests at once through the public gateway and checks answers, headers, exact token counts and resources.
+The `short`, `medium`, `mixed` and `nearcontext` waves each send exactly `concurrency` known-answer requests at once through the public gateway and check answers, headers, exact token counts and resources. The `tool` check is one web-search request in required mode that must finish with at least one source, so its column does not show concurrent load.
 
 | Concurrency | short | medium + cancellation | mixed (text + vision) | near-context | tool (web search) |
 | --- | --- | --- | --- | --- | --- |

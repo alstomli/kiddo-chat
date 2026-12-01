@@ -113,7 +113,7 @@ not finish generating outstanding replies during shutdown.
 
 ## Bounded capacity overrides
 
-`MAX_NUM_SEQS` must be an integer from 2 through 8. Without explicit chat overrides the gateway uses `MAX_NUM_SEQS` active requests, three times the active limit waiting, and twenty accepted requests per rolling minute; the default engine setting of 2 therefore keeps 2/6/20. `CHAT_MAX_CONCURRENT` accepts 1–8 and cannot exceed the engine setting; `CHAT_MAX_WAITING` accepts 0–24, and `CHAT_RATE_LIMIT_PER_MINUTE` accepts 1–80. Empty, signed, whitespace-padded, noninteger and out-of-range settings fail startup. The supported Python implementation uses the same parsing and bounds.
+`MAX_NUM_SEQS` must be an integer from 2 through 8. Without explicit chat overrides the gateway uses `MAX_NUM_SEQS` active requests, three times the active limit waiting, and twenty accepted requests per rolling minute; the default engine setting of 2 therefore keeps 2/6/20. `CHAT_MAX_CONCURRENT` accepts 1–8 and cannot exceed the engine setting; `CHAT_MAX_WAITING` accepts 0–24, and `CHAT_RATE_LIMIT_PER_MINUTE` accepts 1–80. Empty, signed, whitespace-padded, noninteger and out-of-range settings fail startup. The Python gateway that once shared these bounds was removed; the launcher refuses chat-enabled startup unless `CHAT_GATEWAY_IMPLEMENTATION` is unset or `go`.
 
 Per-account defaults remain 1 active, 1 waiting and 6 accepted/minute. Existing per-account overrides remain bounded by the configured globals. Health exposes effective admission limits; the live Pod's overrides are recorded in its [runtime snapshot](../deployments/qwen-4bit/CURRENT.md).
 
