@@ -3,6 +3,7 @@ const config: NextConfig = {
   distDir: process.env.CHAT_TEST_DIST_DIR ?? ".next",
   poweredByHeader: false,
   devIndicators: false,
+  typescript: { tsconfigPath: "tsconfig.build.json" },
   async headers() {
     return [{ source: "/:path*", headers: [
       { key: "X-Content-Type-Options", value: "nosniff" },
