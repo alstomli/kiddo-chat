@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { adminIds, authResponse, cookieHeader, issueSession } from "./auth-fixture";
 import { POST } from "../src/app/api/chat/route";
 import { GET } from "../src/app/api/status/route";
-import { MODELS } from "../src/lib/models";
+import { MODEL } from "../src/lib/models";
 import { DEFAULT_SETTINGS, SETTINGS_MAX } from "../src/lib/chat-settings";
 import { DIAGNOSTICS_HEADER } from "../src/lib/diagnostics";
 
@@ -54,7 +54,7 @@ const chat = (extra: Record<string, unknown> = {}, extraHeaders: Record<string, 
 const status = async (query = "") => (await GET(new Request(`https://chat.example/api/status${query}`, { headers: headers() }))).json();
 
 test("the Chat app knows one model, the 4-bit base behind the qwen-4bit alias", () => {
-  assert.deepEqual(MODELS.map(model => [model.id, model.label, model.alias]), [["4bit", "Qwen3.8-27B-4bit", "qwen-4bit"]]);
+  assert.deepEqual([MODEL.id, MODEL.label, MODEL.alias], ["4bit", "Qwen3.8-27B-4bit", "qwen-4bit"]);
 });
 
 test("a stale tab naming an adapter choice or another model is asked to reload, and nothing reaches the gateway", async () => {
@@ -86,7 +86,7 @@ test("gateway health is accepted with and without the old adapter fields, so the
     for (const health of [todayHealth, newHealth]) {
       gateway.health = health;
       const body = await status();
-      assert.equal(body.ready, true); assert.equal(body.webSearchAvailable, true);
+      assert.equal(body.ready, true);
       assert.equal(body.webSearchModel?.available, true, "web search stays on for the 4-bit base");
       assert.equal(Object.hasOwn(body, "adapterToggleAvailable"), false);
       const response = await chat();

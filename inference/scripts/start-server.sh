@@ -5,7 +5,6 @@ export QWEN_4BIT_ROOT="${QWEN_4BIT_ROOT:-/workspace/qwen-4bit}"
 [[ "${CPU_OFFLOAD_GB:-0}" == 0 ]] || {
   echo 'The 4-bit model has no CPU weight offload; remove CPU_OFFLOAD_GB.' >&2; exit 1;
 }
-# FlashInfer JIT-compiles its FP8-KV decode kernel on SM120 at first start.
 export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda}"
 export PATH="$CUDA_HOME/bin:$PATH"
 [[ -x "$CUDA_HOME/bin/nvcc" ]] && command -v ninja >/dev/null || {

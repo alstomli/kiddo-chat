@@ -122,7 +122,7 @@ test("authenticated API automatically enables eligible text, falls back when uns
   try {
     assert.equal((await POST(new Request("https://chat.example/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages }) }))).status, 401);
     const status = await (await GET(new Request("https://chat.example/api/status", { headers }))).json();
-    assert.equal(status.webSearchAvailable, true);
+    assert.equal(status.webSearchModel.available, true);
     const response = await POST(request()); assert.equal(response.status, 200); assert.equal(response.headers.get("X-Chat-Web-Search"), "1");
     assert.match(await response.text(), /web-sources/); assert.deepEqual(forwarded?.webSearch, { version: 1, mode: "auto" });
     accepted = false; assert.equal((await POST(request())).status, 503);

@@ -65,16 +65,14 @@ def validate_w4a16(model_dir):
     return {'quantization': 'compressed-tensors W4A16', 'tensor_dtypes': tensor_dtypes(model_dir)}
 
 
-# Reviewed on 2026-11-19 and loaded by the fit test (alstomli/llm-inference-server#50).
 FOUR_BIT_BASE = Profile(model_id='RedHatAI/Qwen3.8-27B-INT4',
                         revision='71dface38d4cbfa34121f1d446d4a0fa1025f13c',
                         root_env='QWEN_4BIT_ROOT', default_root=Path('/workspace/qwen-4bit'),
                         staging=Path('/opt/qwen-4bit/download'), label='4-bit base',
                         validate=validate_w4a16)
 
-# Optional overrides of the staged folders, used by offline tests.
-ROOT = None
-STAGING = None
+ROOT_OVERRIDE = None
+STAGING_OVERRIDE = None
 
 
 def write_manifest(manifest, state):
@@ -148,8 +146,8 @@ def stage(profile, root, staging):
 
 def main():
     profile = FOUR_BIT_BASE
-    root = ROOT or Path(os.environ.get(profile.root_env, profile.default_root))
-    stage(profile, root, STAGING or profile.staging)
+    root = ROOT_OVERRIDE or Path(os.environ.get(profile.root_env, profile.default_root))
+    stage(profile, root, STAGING_OVERRIDE or profile.staging)
 
 
 if __name__ == '__main__':
