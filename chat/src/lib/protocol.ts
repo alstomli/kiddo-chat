@@ -2,27 +2,24 @@ import { isRecord } from "./narrowing";
 import { traceEventReader, type TraceUpdate } from "./request-trace";
 import { validateSettings, jsonBytes, type ChatSettings } from "./chat-settings";
 import { parseUsage, parseTimingEvent, type GatewayTimingEvent, type TokenUsage } from "./diagnostics";
-import { hasAdapter, parseModelId, type ModelId } from "./models";
-import { IMAGE_ADAPTER_ERROR, validateImageInput } from "./image-input";
+import { MODEL } from "./models";
+import { validateImageInput } from "./image-input";
 import { validateWebSearch, webEventReader, type WebEvent, type WebSearchRequest } from "./web-search";
 const ignoreUnusableTiming = () => {};
+export const STALE_TAB_ERROR = "Kiddo Chat now has one model and no adapter. Reload the page to keep chatting.";
 export type ChatMessage = { role: "user" | "assistant"; content: string };
-export type ChatInput = { model: ModelId; useAdapter?: boolean; messages: ChatMessage[]; max_tokens: number; temperature: number; settings: ChatSettings; image?: string; webSearch?: WebSearchRequest };
+export type ChatInput = { messages: ChatMessage[]; max_tokens: number; temperature: number; settings: ChatSettings; image?: string; webSearch?: WebSearchRequest };
 
 export function validateInput(value: unknown): ChatInput {
   if (!isRecord(value)) throw new Error("Please send a message.");
   const data = value;
+  if (Object.hasOwn(data, "useAdapter") || (Object.hasOwn(data, "model") && data.model !== MODEL.id)) throw new Error(STALE_TAB_ERROR);
   const webSearch = validateWebSearch(data.webSearch);
-  const model = parseModelId(data.model);
-  if (data.useAdapter !== undefined && (!hasAdapter(model) || typeof data.useAdapter !== "boolean"))
-    throw new Error("Adapter selection must be a boolean for the BF16 model.");
-  const useAdapter = typeof data.useAdapter === "boolean" ? data.useAdapter : undefined;
   if (Object.hasOwn(data, "docsMode") || Object.hasOwn(data, "docsPassages"))
     throw new Error("Docs mode has been removed. Send a regular chat request without docsMode or docsPassages.");
   let image: string | undefined;
   if (data.image !== undefined) {
     if (webSearch) throw new Error("Use web search and image attachments in separate messages.");
-    if (useAdapter === true) throw new Error(IMAGE_ADAPTER_ERROR);
     image = validateImageInput(data.image);
   }
   if (!Array.isArray(data.messages) || !data.messages.length || data.messages.length > 800)
@@ -48,7 +45,7 @@ export function validateInput(value: unknown): ChatInput {
   validateSettings(settings);
   if (messages.at(-1)!.content.length > settings.inputCharacters) throw new Error("Input character limit exceeded.");
   if (messages.length > settings.historyMessages || jsonBytes(messages) > settings.historyBytes) throw new Error("History limit exceeded.");
-  const input: ChatInput = { model, ...(useAdapter === undefined ? {} : { useAdapter }), messages, max_tokens, temperature, settings,
+  const input: ChatInput = { messages, max_tokens, temperature, settings,
     ...(image === undefined ? {} : { image }), ...(webSearch ? { webSearch } : {}) };
   if (jsonBytes({ ...input, stream: true }) > settings.requestBytes) throw new Error("Request byte limit exceeded.");
   return input;

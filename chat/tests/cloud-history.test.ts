@@ -10,7 +10,7 @@ type Reply = { data: unknown; error: unknown };
 const deferred = <T>() => { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((yes,no) => { resolve=yes; reject=no; }); return {promise,resolve,reject}; };
 const turn = async () => { for(let n=0;n<12;n++) await new Promise<void>(resolve=>setImmediate(resolve)); };
 const usage = {bytes:200,count:1,maxBytes:2000000,maxCount:50,paused:false};
-const chat = (id: string=randomUUID(),content='hello'): Conversation => ({id,title:content,updatedAt:Date.now(),messages:[{id:'user',role:'user',content}]});
+const chat = (id: string=randomUUID(),content='hello'): Conversation => ({id,title:content,updatedAt:Date.now(),model:'4bit',messages:[{id:'user',role:'user',content}]});
 const snapshot = (c:Conversation,revision=1,state:SaveState='saved'): HistoryEntry => ({chat:c,revision,state,loaded:true,createdAt:new Date().toISOString(),fingerprint:JSON.stringify(cloudPayload(c))});
 function harness(rpc:HistoryRpc) {
   const records=new Map<string,string>(); const events:{changed:number;merges:unknown[];notices:string[]}={changed:0,merges:[],notices:[]};
@@ -92,7 +92,7 @@ test('repeated sign-out disposal preserves local recovery and clears retry opera
 });
 
 test('payload keeps terminal text and historical metadata but omits unfinished tokens and arbitrary data',async()=>{
-  const c=chat(); c.messages.push({id:'stream',role:'assistant',content:'partial'}, {id:'answer',role:'assistant',content:'text',state:'error',note:'secret gateway URL',model:'bf16',useAdapter:false});
+  const c=chat(); c.messages.push({id:'stream',role:'assistant',content:'partial'}, {id:'answer',role:'assistant',content:'text',state:'error',note:'secret gateway URL',model:'4bit'});
   Object.assign(c,{image:'base64-image'});
   const payload=cloudPayload(c); assert.equal(payload.messages.length,2); assert.ok(!JSON.stringify(payload).includes('partial')); assert.ok(!JSON.stringify(payload).includes('secret gateway')); assert.ok(!JSON.stringify(payload).includes('base64-image'));
 });
@@ -106,7 +106,7 @@ test('server eviction preserves an older chat with unsynced local recovery conte
 
 test('message load started before newer refresh cannot regress observed revision',async()=>{
   const load=deferred<Reply>(); const c=chat(); let loads=0;
-  const {store}=harness(async name=>name==='get_chat_history_v2'?(++loads===1?load.promise:{data:{payload:cloudPayload(chat(c.id,'revision3')),revision:3,totalMessages:1,updatedAt:3},error:null}):name==='list_chat_history'?{data:[{id:c.id,title:'revision3',updatedAt:3,revision:3,cursor:new Date().toISOString()}],error:null}:{data:usage,error:null});
+  const {store}=harness(async name=>name==='get_chat_history_v2'?(++loads===1?load.promise:{data:{payload:cloudPayload(chat(c.id,'revision3')),revision:3,totalMessages:1,updatedAt:3},error:null}):name==='list_chat_history'?{data:[{id:c.id,title:'revision3',updatedAt:3,revision:3,cursor:new Date().toISOString(),model:'4bit'}],error:null}:{data:usage,error:null});
   store.entries.set(c.id,{...snapshot(c,2),loaded:false});
   const pending=store.load(c.id); await store.refresh();
   assert.equal(store.entries.get(c.id)?.revision,3);
@@ -164,9 +164,9 @@ test('cloud load, later save and durable restore preserve older source metadata'
 test('unknown model cache entries and pending writes never restore or reach the cloud', async () => {
   let saves = 0;
   const { store, records } = harness(async name => { if (name === 'save_chat_v2') saves++; return { data: usage, error: null }; });
-  const retained = chat(); retained.model = 'bf16';
+  const retained = chat();
   const removed = buildInvalidRecord<Conversation>({ ...chat(), model: 'awq' });
-  const legacyAnswer = buildInvalidRecord<Conversation>({ ...chat(), model: 'bf16', messages: [{ id: 'old', role: 'assistant', content: 'old', model: 'awq' }] });
+  const legacyAnswer = buildInvalidRecord<Conversation>({ ...chat(), messages: [{ id: 'old', role: 'assistant', content: 'old', model: 'awq' }] });
   const pending = snapshot(chat());
   pending.operation = { id: randomUUID(), revision: 0, payload: buildInvalidRecord<ReturnType<typeof cloudPayload>>({ ...cloudPayload(pending.chat), model: 'awq' }) };
   records.set('qa:user:alice', JSON.stringify([snapshot(retained), snapshot(removed), snapshot(legacyAnswer), pending]));
@@ -177,7 +177,7 @@ test('unknown model cache entries and pending writes never restore or reach the 
 });
 
 test('unknown-model cloud summaries and unsupported assistant metadata in later pages stay out of browser history', async () => {
-  const supported = chat(); supported.model = 'bf16';
+  const supported = chat();
   const retired = { ...chat(), model: 'awq', revision: 1 };
   let pages = 0;
   const { store } = harness(async name => {
@@ -186,7 +186,7 @@ test('unknown-model cloud summaries and unsupported assistant metadata in later 
     pages++;
     const messages = pages === 1 ? [{ id: 'u', role: 'user', content: 'question' }]
       : [{ id: 'a', role: 'assistant', content: 'retired answer', state: 'complete', model: 'awq' }];
-    return { data: { payload: { title: supported.title, model: 'bf16', messages }, revision: 1, totalMessages: 2, updatedAt: 1 }, error: null };
+    return { data: { payload: { title: supported.title, model: '4bit', messages }, revision: 1, totalMessages: 2, updatedAt: 1 }, error: null };
   });
   await store.refresh(); assert.deepEqual([...store.entries.keys()], [supported.id]);
   assert.equal(await store.load(supported.id), null); assert.equal(pages, 2);
@@ -198,7 +198,7 @@ test('a rejected later history page cannot merge an earlier partial page into th
   const { store, events } = harness(async name => {
     assert.equal(name,'get_chat_history_v2'); pages++;
     if (pages === 2) return { data: null, error: { message: 'Reload Kiddo Chat to open reference-image edits' } };
-    return { data: { payload: { title: c.title, messages: [{ id: 'u',role: 'user',content: 'first page' }] }, revision: 1,totalMessages: 2,updatedAt: 1 },error: null };
+    return { data: { payload: { title: c.title, model: '4bit', messages: [{ id: 'u',role: 'user',content: 'first page' }] }, revision: 1,totalMessages: 2,updatedAt: 1 },error: null };
   });
   store.entries.set(c.id,{ ...snapshot(c),loaded: false,chat: { ...c,messages: [] } });
   await assert.rejects(store.load(c.id),/load this conversation/);
@@ -214,7 +214,7 @@ test('history saves and retries use only the versioned writer with intact metada
     if (calls.length === 1) return { data: null,error: { message: 'temporary failure' } };
     return { data: { status: 'saved',revision: 1,evicted: [],usage },error: null };
   });
-  const c = chat(); c.messages = [{ id: 'answer',role: 'assistant',content: 'answer',state: 'complete',docsSources: [{ id: 1,heading: 'Heading',url: 'https://docs.runpod.io/storage/network-volumes' }] }];
+  const c = chat(); c.messages = [{ id: 'answer',role: 'assistant',content: 'answer',state: 'complete',model: '4bit',docsSources: [{ id: 1,heading: 'Heading',url: 'https://docs.runpod.io/storage/network-volumes' }] }];
   store.stage(c); await turn(); assert.equal(store.entries.get(c.id)?.state,'pending');
   await store.retry(); await turn();
   assert.deepEqual(calls.map(call => call.name),['save_chat_v2','save_chat_v2']);
@@ -225,7 +225,7 @@ test('history saves and retries use only the versioned writer with intact metada
 
 test('a malformed cloud summary row takes history offline without touching local entries', async () => {
   const c = chat(); const { store } = harness(async name => name === 'list_chat_history'
-    ? { data: [{ id: c.id, title: 'malformed', updatedAt: 1, revision: '2', cursor: new Date().toISOString() }], error: null } : { data: usage, error: null });
+    ? { data: [{ id: c.id, title: 'malformed', updatedAt: 1, revision: '2', cursor: new Date().toISOString(), model: '4bit' }], error: null } : { data: usage, error: null });
   store.entries.set(c.id, snapshot(c, 1)); await store.refresh();
   assert.equal(store.offline, true); assert.equal(store.entries.get(c.id)?.revision, 1); assert.equal(store.entries.get(c.id)?.chat.title, 'hello');
   store.dispose();
@@ -233,17 +233,17 @@ test('a malformed cloud summary row takes history offline without touching local
 
 test('a malformed usage reply keeps the previous usage while the list still reconciles', async () => {
   const c = chat(); const { store } = harness(async name => name === 'list_chat_history'
-    ? { data: [{ id: c.id, title: 'listed', updatedAt: 1, revision: 1, cursor: new Date().toISOString(), model: 'bf16' }], error: null } : { data: null, error: null });
+    ? { data: [{ id: c.id, title: 'listed', updatedAt: 1, revision: 1, cursor: new Date().toISOString(), model: '4bit' }], error: null } : { data: null, error: null });
   await store.refresh();
   assert.equal(store.offline, false); assert.equal(store.usage.count, 0); assert.equal(store.usage.maxCount, 50);
   assert.equal(store.entries.get(c.id)?.chat.title, 'listed'); store.dispose();
 });
 
-test('cloud summaries with null adapter metadata carry no adapter flag', async () => {
+test('cloud summaries with retired adapter metadata carry no adapter flag', async () => {
   const c = chat(); const { store } = harness(async name => name === 'list_chat_history'
-    ? { data: [{ id: c.id, title: 'listed', updatedAt: 1, revision: 1, cursor: new Date().toISOString(), model: 'bf16', useAdapter: null }], error: null } : { data: usage, error: null });
+    ? { data: [{ id: c.id, title: 'listed', updatedAt: 1, revision: 1, cursor: new Date().toISOString(), model: '4bit', useAdapter: null }], error: null } : { data: usage, error: null });
   await store.refresh();
-  assert.equal(store.entries.get(c.id)?.chat.useAdapter, undefined); assert.equal(store.entries.get(c.id)?.chat.model, 'bf16'); store.dispose();
+  assert.equal(JSON.stringify(store.entries.get(c.id)?.chat).includes('useAdapter'), false); assert.equal(store.entries.get(c.id)?.chat.model, '4bit'); store.dispose();
 });
 
 test('a saved acknowledgement without a revision keeps the operation for an idempotent retry', async () => {
@@ -256,7 +256,7 @@ test('a saved acknowledgement without a revision keeps the operation for an idem
 
 test('a history page with a malformed message rejects the load without merging it', async () => {
   const c = chat();
-  const { store, events } = harness(async () => ({ data: { payload: { title: c.title, messages: [{ id: 'u', role: 'user' }] }, revision: 1, totalMessages: 1, updatedAt: 1 }, error: null }));
+  const { store, events } = harness(async () => ({ data: { payload: { title: c.title, model: '4bit', messages: [{ id: 'u', role: 'user' }] }, revision: 1, totalMessages: 1, updatedAt: 1 }, error: null }));
   store.entries.set(c.id, { ...snapshot(c), loaded: false, chat: { ...c, messages: [] } });
   await assert.rejects(store.load(c.id), /load this conversation/);
   assert.equal(events.merges.length, 0); assert.equal(store.entries.get(c.id)?.loaded, false); store.dispose();
