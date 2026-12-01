@@ -20,6 +20,10 @@ Default labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-huma
 
 Moving a profile to another Pod, or finding where a Pod ID is configured: follow `inference/docs/POD-MIGRATION.md`. Three of its settings live in hosted services, outside the repository.
 
+### Hosting
+
+Before changing or deploying anything hosted, or when assuming what a merge to `main` deploys: read `docs/hosting.md`. It maps each hosted service to how it gets its code and the names of its settings.
+
 ### Domain docs
 
 Single-context: `GLOSSARY.md` and `docs/adr/` at the root are the shared language for all four folders. See `docs/agents/domain.md`.
