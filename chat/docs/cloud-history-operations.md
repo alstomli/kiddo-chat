@@ -379,8 +379,12 @@ table or RPC and changes no quota.
   model, and requires both tags: bf16, untagged and unknown conversations and
   answers are rejected. It no longer keeps `useAdapter`.
 - Every row whose conversation tag, or any answer tag, is missing or not `4bit`
-  is deleted. Saved generated-image answers are not checked, because the Chat app
-  drops them before reading a chat. Each deleted row gets the same deletion
+  is deleted. Saved generated-image answers are not checked, by the owner's
+  decision of 2026-12-01 ([ADR 0011](../../docs/adr/0011-serve-one-model-and-remove-the-bf16-profile.md)):
+  they came from the image model, not bf16, and the Chat app drops them before
+  reading a chat, so a 4-bit chat that holds one is kept. Known cost: that hidden
+  image metadata still counts toward the account's 2,000,000-byte limit until the
+  chat is deleted. Each deleted row gets the same deletion
   tombstone that deleting a conversation writes, so an older browser cannot
   re-create it while the tombstone lasts.
 - Usage, the 50-conversation cap and the 2,000,000-byte cap are computed over
