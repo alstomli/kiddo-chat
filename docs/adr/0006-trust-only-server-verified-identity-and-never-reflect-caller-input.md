@@ -2,6 +2,8 @@
 
 Status: accepted.
 
+Superseded by [ADR 0011](0011-serve-one-model-and-remove-the-bf16-profile.md).
+
 Access is decided from the user returned by Supabase `auth.getUser()`, which is verified remotely. A user qualifies only when the email is confirmed, the account is not anonymous, and a Google identity carries a verified email equal to the account email. Editable `user_metadata` never grants access, and a Google identity for a different email is not enough. Advanced settings are decided from the canonical user ID that this verification returns, never from request metadata. A stored conversation describes a past request, so its adapter flag cannot grant access either.
 
 The host the browser used is the destination for redirects and the origin comparison, taken from the HTTP `Host` header. In development Next may normalize the internal request URL to localhost, which would move the session cookie to a different host than the one the browser sent it to.
