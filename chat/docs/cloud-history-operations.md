@@ -406,6 +406,12 @@ it by hand on the live database, in this order:
 2. Back up the live database (see step 4 of the [preflight](#preflight-before-any-hosted-changes)).
 3. Run the migration in the SQL editor.
 
+Until the migration runs, a 4-bit chat that contains a bf16 or untagged answer can
+appear in the sidebar, disappear when it is opened, and reappear on the next
+refresh: the list sees only the conversation tag, and the answer tags are checked
+when the chat loads. Running the migration deletes those rows and ends this, so run
+it soon after the new Chat app is live.
+
 The delete cannot be undone except by restoring that backup. An older tab that
 saves a bf16 or untagged chat after the migration is rejected, and that chat stays
 local in that browser.
