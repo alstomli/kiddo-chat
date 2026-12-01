@@ -405,3 +405,12 @@ it by hand on the live database, in this order:
 The delete cannot be undone except by restoring that backup. An older tab that
 saves a bf16 or untagged chat after the migration is rejected, and that chat stays
 local in that browser.
+
+Known limitation: a pending save carrying `useAdapter` that reached the database
+before the migration, lost its acknowledgement, and is retried with the same
+operation ID after it comes back as a conflict, because the stored row keeps
+`useAdapter` and the new cleaner drops it. The Chat app before the removal never put
+`useAdapter` into a 4-bit chat's save, so this needs a save left pending by an
+earlier app version as well. The chat then says it changed on another device; the
+cloud row already holds that save, and the browser copy can be exported with
+**Export JSON**.
