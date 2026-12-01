@@ -2,6 +2,8 @@
 
 Status: accepted for this change; no deployment performed.
 
+Superseded by [ADR 0011](0011-serve-one-model-and-remove-the-bf16-profile.md).
+
 The frontend authenticates the request with Supabase `getUser()`, verifies the Google identity and active session, and returns one principal used by chat. It overwrites private `X-Chat-User-Id` with the verified canonical user UUID. Browser headers and body fields cannot choose identity. The gateway checks its bearer first, validates this UUID before reading a chat body, and keeps health bearer-only. Any holder of the private gateway token is inside this trust boundary and can assert a principal, so that credential stays on the server.
 
 Account and global rate/capacity admission are one synchronous operation on one event loop, with no await between checks and reservation. Accepted work remains counted until its rolling-window entry expires; cancellation or failure does not refund it. The scheduler promotes the oldest eligible waiter without head-of-line blocking or newcomer bypass. Active work includes tokenization, prefill and streaming. Disconnect cancels queued or preparing work; shielded upstream cleanup completes before an active reservation is released and a waiter can start. Release is idempotent. Idle history is lazily pruned.
