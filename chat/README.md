@@ -1,14 +1,13 @@
 # Kiddo Chat
 
-A personal chat workspace using Next.js 16, React 19, TypeScript, Supabase accounts/history, and a private Qwen BF16 service on Runpod. Optional administrator image generation uses a separate FLUX service.
+A personal chat workspace using Next.js 16, React 19, TypeScript, Supabase accounts/history, and a private Qwen BF16 service on Runpod.
 
 ```text
 Browser → Next.js → authenticated Qwen gateway → private vLLM
                  → Supabase Auth and conversation history
-                 → authenticated FLUX image jobs (administrators)
 ```
 
-Two chat models are supported: Qwen3.8-27B-4bit (default for new chats, no adapter) and Qwen3.8-27B-bf16, whose base and trained-adapter modes share the same service and account quota. Both save to cloud history. Conversations saved without a model tag stay BF16. Unsupported model IDs are rejected; historical conversations with unsupported model metadata are omitted rather than relabeled. Browser storage keys remain stable to preserve supported history and preferences.
+Two chat models are supported: Qwen3.8-27B-4bit (default for new chats, no adapter) and Qwen3.8-27B-bf16, whose base and trained-adapter modes share the same service and account quota. Both save to cloud history. Conversations saved without a model tag stay BF16. Unsupported model IDs are rejected; historical conversations with unsupported model metadata are omitted rather than relabeled, and saved generated-image answers are dropped from history. Browser storage keys remain stable to preserve supported history and preferences.
 
 ## Run locally
 
@@ -30,7 +29,6 @@ Open [the local app](http://127.0.0.1:3001). Setup creates `.env.local` from `.e
 | `RUNPOD_4BIT_CHAT_TOKEN` | Private 4-bit chat gateway credential |
 | `RUNPOD_BF16_CHAT_URL` | BF16 gateway HTTPS origin, without a path |
 | `RUNPOD_BF16_CHAT_TOKEN` | Private BF16 chat gateway credential |
-| `FLUX_IMAGE_API_URL`, `FLUX_IMAGE_API_KEY` | Optional private FLUX service connection |
 | `CHAT_DIAGNOSTICS_ENABLED` | Server diagnostics opt-in; defaults off |
 
 Keep private credentials server-only. Configure each Vercel Production/Preview environment separately and rebuild after changing settings; local `.env.local` does not configure hosting. The public Supabase values are embedded in the client build. A missing gateway binding produces an unavailable response, with no fallback service.
@@ -44,9 +42,8 @@ For isolated sample replies, clear a model's gateway URL (`RUNPOD_4BIT_CHAT_URL`
 - Keep multiple conversations streaming independently. Stop/Delete affect the selected conversation; sign-out closes all its requests.
 - Use Google sign-in with verified live sessions and a 100-account registration cap. New conversations sync through Supabase; older browser-only conversations remain local.
 - Retain up to 50 cloud conversations or 2,000,000 bytes per account. Whole oldest conversations may be evicted on save. Settings and pending saves remain in account-scoped browser storage. See [history operations and recovery](docs/cloud-history-operations.md).
-- **Attach image** sends one JPEG/PNG/WebP with a chat prompt to Qwen for text understanding when its gateway advertises vision support. Use the 4-bit base or BF16 base mode. Attachment bytes remain in the open tab; reload/retry can require reattachment. Assistant Markdown images are suppressed; user previews and generated-image cards remain available.
+- **Attach image** sends one JPEG/PNG/WebP with a chat prompt to Qwen for text understanding when its gateway advertises vision support. Use the 4-bit base or BF16 base mode. Attachment bytes remain in the open tab; reload/retry can require reattachment. Assistant Markdown images are suppressed; user previews remain available.
 - **Search web** is an explicit per-message option, available only for verified backend model/adapter profiles. Provider configuration stays on the gateway. See [web search](docs/web-search.md).
-- Administrators can use **Create image** for FLUX text-to-image generation and **Edit this image** for a saved local result. These are separate from Chat app attachments. See [image generation and reference editing](docs/image-generation.md).
 
 Advanced settings and request diagnostics require a server-verified account from the administrator allowlist. Regular users retain Creativity, connection status and history controls, use gateway-fitted defaults, reuse prefixes, and use BF16 base mode when BF16 is picked. The adapter toggle exists only for BF16. Browser preferences cannot grant administrator access. For administrators, adapter choice is saved per conversation and recorded on each answer; changing it does not relabel previous answers. Requests fail closed when the gateway cannot confirm the requested adapter mode.
 
@@ -72,7 +69,7 @@ Optional browser checks use `CHAT_TEST_PLAYWRIGHT` with an installed Playwright 
 - [Accounts and Google sign-in](docs/accounts.md), [branding rollout](docs/branding-rollout.md), and the app's [privacy page](src/app/privacy/page.tsx).
 - [Cloud history runbook and migration order](docs/cloud-history-operations.md), [history design](../docs/adr/0002-bound-cloud-history-in-the-test-project.md), and [quota trust boundary](../docs/adr/0001-admit-accounts-at-the-gateway-with-frontend-verified-identity.md). Related decisions: [legacy anonymous history](../docs/adr/0004-never-import-legacy-anonymous-history-into-accounts.md), [retired-model histories](../docs/adr/0005-ignore-histories-of-retired-models.md), [server-verified identity](../docs/adr/0006-trust-only-server-verified-identity-and-never-reflect-caller-input.md), [diagnostics allowlisting](../docs/adr/0007-allowlist-diagnostics-and-request-trace-fields.md), and [terminal image admission](../docs/adr/0008-treat-rejected-image-admission-as-terminal.md).
 - [Request diagnostics](docs/request-diagnostics.md) and [manual responsiveness worksheet](docs/responsiveness-pilot.md).
-- [Generated-image design](../docs/adr/0003-generate-images-with-flux2-dev-behind-a-dedicated-backend.md), [image operations](docs/image-generation.md), and [web search](docs/web-search.md).
+- [Web search](docs/web-search.md).
 - Inference [current runtime snapshot](../inference/deployments/qwen-bf16/CURRENT.md) and [Go gateway operations](../inference/docs/GATEWAY-GO.md).
 
 Inference owns model startup, authenticated gateway/metrics exposure, immutable image releases, and rollback. Do not copy historical Pod endpoints or old image tags into new deployments. Deploy compatible gateways and database migrations before activating a dependent frontend; check actual target state before applying changes. Source changes and local tests do not apply hosted SQL, publish images, restart Pods or deploy the frontend.

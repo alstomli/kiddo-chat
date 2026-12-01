@@ -49,7 +49,7 @@ No connector tool changes it; the user does it in the dashboard.
 ## Supabase: accounts and chat history
 
 - **Project:** `alstomli's Project` (ref `ykoziqgafuxdjrtjxuel`), the one the Chat app's `NEXT_PUBLIC_SUPABASE_URL` names. It holds Google sign-in, accounts and cloud chat history.
-- **Code:** the schema comes from `chat/supabase/migrations/`, applied by hand in order (SQL editor); the project records no migration history, so read the schema itself to see what is applied. `chat/docs/accounts.md` and `chat/docs/image-generation.md` give the order.
+- **Code:** the schema comes from `chat/supabase/migrations/`, applied by hand in order (SQL editor); the project records no migration history, so read the schema itself to see what is applied. `chat/docs/accounts.md` and `chat/docs/cloud-history-operations.md` give the order.
 - **A merge to `main`:** applies no migration and changes no Supabase setting.
 - **Settings:** the Google provider's client ID and write-only client secret, enabled sign-in providers and auth rate limits, all in the Supabase dashboard (`chat/docs/accounts.md`).
 

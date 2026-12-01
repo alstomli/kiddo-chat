@@ -1,6 +1,8 @@
 # Generate images with FLUX.2 dev behind a dedicated authenticated backend
 
-Accepted November 10, 2026 for the administrator preview. The original text-to-image scope below is historical; the reference-editing extension later in this decision defines the additional supported flow. See [current behavior and operations](../../chat/docs/image-generation.md).
+Retired 2026-11-30: image generation was removed from Kiddo Chat.
+
+Accepted November 10, 2026 for the administrator preview. The original text-to-image scope below is historical; the reference-editing extension later in this decision defines the additional supported flow.
 
 Image generation uses a dedicated authenticated backend, separate from Qwen chat and image understanding. The Next.js server verifies the Google account and active session, applies the existing administrator allowlist, and supplies the verified account UUID with a server-only backend credential. Browser headers and body fields never establish backend identity. The backend enforces ownership, one active generation, daily starts and temporary-result retention.
 
