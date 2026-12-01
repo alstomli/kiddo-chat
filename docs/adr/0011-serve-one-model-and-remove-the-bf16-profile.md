@@ -19,5 +19,6 @@ This supersedes [ADR 0009](0009-int4-w4a16-for-4bit-profile.md), whose second pr
 - The Chat app ships first and the gateway after it. The new Chat app accepts health and trace payloads with and without the adapter fields, so the two deploy separately.
 - A request that names the bf16 model or carries `useAdapter` is refused with a message asking the user to reload the page.
 - One migration deletes the bf16 and untagged rows, writes a deletion tombstone for each, and makes the payload cleaner accept only `4bit`. Merging does not apply it; the owner backs up the database and runs it after the new Chat app is live. An older tab that later saves a bf16 or untagged chat is rejected, and that chat stays local in that browser.
+- Generated-image answers left from the retired image feature are not checked by the migration's delete or by the Chat app's model check, because they are dropped on parse anyway ([ADR 0005](0005-ignore-histories-of-retired-models.md)), so a 4-bit chat is never deleted just for containing one.
 - The `4bit` series keeps the `profile="4bit"` label in Monitoring, so history before and after stays one series. The `RUNPOD_4BIT_*` settings and the `qwen-4bit` alias keep their names.
 - Hosted bf16 leftovers (Pods, volumes, settings, image tags) are cleaned up by the owner by hand.

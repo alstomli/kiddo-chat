@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cloudPayload } from '../src/lib/cloud-history';
-import { MODELS } from '../src/lib/models';
+import { MODEL } from '../src/lib/models';
 
 const MIGRATIONS = join(import.meta.dirname, '..', 'supabase', 'migrations');
 function latestFunctionBody(name: string) {
@@ -76,7 +76,7 @@ test('cloud payload fixed reply notes match the SQL cleaner notes', () => {
 test('cloud payload model IDs match the SQL cleaner model IDs', () => {
   const sqlModels = [...body.matchAll(/->>'model','?'?\) not in \(([^)]*)\)/g)].map(match => sorted(match[1].split(',').map(id => id.trim().replace(/'/g, ''))));
   assert.ok(sqlModels.length > 0, 'SQL cleaner no longer lists accepted model IDs');
-  for (const models of sqlModels) assert.deepEqual(models, sorted(MODELS.map(model => model.id)));
+  for (const models of sqlModels) assert.deepEqual(models, sorted([MODEL.id]));
 });
 
 const nestedMessage = cloudPayload({

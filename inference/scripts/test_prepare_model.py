@@ -89,7 +89,7 @@ class StagingTests(unittest.TestCase):
             volume.mkdir()
             other.mkdir()
             manifest = volume / 'model-manifest.json'
-            module.STAGING = root / 'local'
+            module.STAGING_OVERRIDE = root / 'local'
             (volume / 'config.json').write_text('{"model_id":"RedHatAI/Qwen3.8-27B-INT4"}')
             settings = {'QWEN_4BIT_ROOT': str(volume), 'BF16_ROOT': str(other), **(environment or {})}
             with redirect_stdout(io.StringIO()), patch.dict(os.environ, settings, clear=True):

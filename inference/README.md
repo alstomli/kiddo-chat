@@ -58,7 +58,7 @@ The image starts the launcher automatically; do not override its entrypoint.
 Attach the existing volume at `/workspace`.
 
 The launcher stages `RedHatAI/Qwen3.8-27B-INT4` at the
-reviewed revision `71dface38d4cbfa34121f1d446d4a0fa1025f13c` under
+revision `71dface38d4cbfa34121f1d446d4a0fa1025f13c`, reviewed on 2026-11-19 and loaded by the fit test (alstomli/llm-inference-server#50), under
 `QWEN_4BIT_ROOT/model` (default `/workspace/qwen-4bit`); staging refuses another
 revision, a checkpoint that is not compressed-tensors W4A16, or one without the vision
 tower. A fresh volume needs no `config.json`, because the pin already names the model;

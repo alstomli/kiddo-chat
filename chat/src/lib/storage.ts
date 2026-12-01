@@ -24,16 +24,21 @@ export function isCurrentModelChat(value: { model?: unknown; messages?: unknown 
       || (isRecord(message) && (message.role !== "assistant" || isModelId(message.model))))));
 }
 
+function withoutRetiredUseAdapter<T extends { useAdapter?: unknown }>(value: T): Omit<T, "useAdapter"> {
+  const { useAdapter: _retired, ...rest } = value;
+  return rest;
+}
+
 export function parseConversations(raw: string | null): Conversation[] {
   if (!raw) return [];
   try {
     const value = JSON.parse(raw);
     if (!Array.isArray(value)) return [];
     return value.filter(c => c && typeof c.id === "string" && typeof c.title === "string" && typeof c.updatedAt === "number" && Array.isArray(c.messages) && c.messages.every((m: Message) => m && typeof m.id === "string" && ["user", "assistant"].includes(m.role) && typeof m.content === "string") && isCurrentModelChat(c)).slice(0, 100).map(c => {
-      const { useAdapter: _retired, ...chat } = c;
+      const chat = withoutRetiredUseAdapter<Conversation & { useAdapter?: unknown }>(c);
       return { ...chat,
         messages: dropGeneratedImages(c.messages).map((message: Message & { useAdapter?: unknown }) => {
-          const { useAdapter: _retiredAnswer, ...m } = message;
+          const m = withoutRetiredUseAdapter(message);
           return m.role === "assistant" ? { ...m, docsSources: parseSourceMetadata(m.docsSources), webSearch: parseWebMetadata(m.webSearch) } :
             { ...m, webSearch: undefined, searchRequested: m.searchRequested === true ? true : undefined, docsMode: m.docsMode === true ? true : undefined, imageName: typeof m.imageName === "string" ? m.imageName.slice(0, 160) : undefined };
         }) };

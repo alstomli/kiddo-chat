@@ -7,7 +7,6 @@ export type Connection = {
   ready: boolean; limits?: ChatSettings; error?: string; diagnosticsAvailable?: boolean;
   lastVerifiedLimits?: ChatSettings;
   imageInput?: ImageInputLimits;
-  webSearchAvailable?: boolean;
   webSearchModel?: WebSearchModel;
 };
 
