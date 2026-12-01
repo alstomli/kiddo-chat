@@ -5,10 +5,17 @@ export type Message = { id: string; role: "user" | "assistant"; content: string;
 export type Conversation = { id: string; title: string; updatedAt: number; messages: Message[]; model?: ModelId; useAdapter?: boolean };
 export const STORAGE_KEY = "qwen-chat.conversations.v1";
 
-// Answers from the removed image generation feature are dropped on parse, like answers from retired models.
-export function carriesGeneratedImage(message: unknown) {
-  return typeof message === "object" && message !== null && "generatedImage" in message && message.generatedImage !== undefined;
+const carriesGeneratedImage = (message: unknown) =>
+  typeof message === "object" && message !== null && "generatedImage" in message && message.generatedImage != null;
+
+function withoutGeneratedImageKey(message: Message): Message {
+  if (!("generatedImage" in message)) return message;
+  const { generatedImage: _absent, ...rest } = message;
+  return rest;
 }
+
+export const dropGeneratedImages = (messages: Message[]): Message[] =>
+  messages.filter(message => !carriesGeneratedImage(message)).map(withoutGeneratedImageKey);
 
 export function hasSupportedModels(value: { model?: unknown; messages?: { role?: unknown; model?: unknown }[] }) {
   return (value.model === undefined || isModelId(value.model))
@@ -29,7 +36,7 @@ export function parseConversations(raw: string | null): Conversation[] {
     return value.filter(c => c && typeof c.id === "string" && typeof c.title === "string" && typeof c.updatedAt === "number" && Array.isArray(c.messages) && c.messages.every((m: Message) => m && typeof m.id === "string" && ["user", "assistant"].includes(m.role) && typeof m.content === "string") && hasSupportedModels(c)).slice(0, 100).map(c => withModelTags({
       ...c,
       useAdapter: typeof c.useAdapter === "boolean" ? c.useAdapter : undefined,
-      messages: c.messages.filter((m: Message) => !carriesGeneratedImage(m)).map((m: Message) => m.role === "assistant" ? { ...m,
+      messages: dropGeneratedImages(c.messages).map((m: Message) => m.role === "assistant" ? { ...m,
         useAdapter: typeof m.useAdapter === "boolean" ? m.useAdapter : undefined,
         docsSources: parseSourceMetadata(m.docsSources), webSearch: parseWebMetadata(m.webSearch) } :
         { ...m, webSearch: undefined, searchRequested: m.searchRequested === true ? true : undefined, docsMode: m.docsMode === true ? true : undefined, imageName: typeof m.imageName === "string" ? m.imageName.slice(0, 160) : undefined }),

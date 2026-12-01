@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { removeGeneratedImages } from "../src/lib/image-cleanup";
+import { removeGeneratedImages, removeGeneratedImagesFromBrowser } from "../src/lib/image-cleanup";
 
 function fakeStorage(entries: Record<string, string>) {
   const data = new Map(Object.entries(entries));
@@ -57,5 +57,19 @@ test("does not throw when storage is blocked or deletion fails", async () => {
 test("still removes markers when the database deletion fails", async () => {
   const storage = fakeStorage({ "kiddo.image-origin.v1:u:r": "origin", "keep": "1" });
   await removeGeneratedImages({ indexedDB: fakeIndexedDB("throw"), localStorage: storage });
+  assert.deepEqual([...storage.data.keys()], ["keep"]);
+});
+
+const blockedGlobal = (name: string) => { throw new Error(`${name} is blocked`); };
+
+test("deletes the database in a browser that blocks localStorage", async () => {
+  const idb = fakeIndexedDB("success");
+  await removeGeneratedImagesFromBrowser({ indexedDB: idb, get localStorage(): never { return blockedGlobal("localStorage"); } });
+  assert.deepEqual(idb.deleted, ["kiddo.generated-images.v1"]);
+});
+
+test("removes the origin markers in a browser that blocks indexedDB", async () => {
+  const storage = fakeStorage({ "kiddo.image-origin.v1:u:r": "origin", "keep": "1" });
+  await removeGeneratedImagesFromBrowser({ get indexedDB(): never { return blockedGlobal("indexedDB"); }, localStorage: storage });
   assert.deepEqual([...storage.data.keys()], ["keep"]);
 });

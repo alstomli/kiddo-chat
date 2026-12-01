@@ -30,11 +30,9 @@ function between(text: string, from: string, to: string) {
 const builtKeys = (sql: string) => new Set([...sql.matchAll(/clean := (?:clean \|\| )?jsonb_build_object\('(\w+)'/g)].map(match => match[1]));
 const firstObjectKeys = (sql: string) => new Set([...sql.matchAll(/'(\w+)',(?:m|p)->>'\w+'/g)].map(match => match[1]));
 const sorted = (keys: Iterable<string>) => [...keys].sort();
-// The SQL cleaner may accept fields that no client sends any more (it still accepts generated-image
-// metadata), so every field the client sends must be accepted, not the other way round.
 function assertAccepted(clientKeys: Iterable<string>, sqlKeys: Iterable<string>) {
   const accepted = new Set(sqlKeys);
-  assert.deepEqual(sorted(clientKeys).filter(key => !accepted.has(key)), [], 'the SQL cleaner drops fields the client sends');
+  assert.deepEqual(sorted(clientKeys).filter(key => !accepted.has(key)), [], 'the SQL cleaner drops fields the client sends (it may accept fields no client sends, such as retired generated-image metadata)');
 }
 
 const body = latestFunctionBody('clean_chat_payload');

@@ -2,7 +2,7 @@ import { parseSourceMetadata } from "./history-metadata";
 import { parseWebMetadata } from "./web-search";
 import { isModelId, type ModelId } from "./models";
 import { isOneOf, isRecord, optionalBoolean, optionalString } from "./narrowing";
-import { carriesGeneratedImage, hasSupportedModels, withModelTags, type Conversation, type Message } from "./storage";
+import { dropGeneratedImages, hasSupportedModels, withModelTags, type Conversation, type Message } from "./storage";
 
 export const CLOUD_CACHE_KEY = "qwen-chat.cloud-history.v1";
 export const HISTORY_NOTICE_KEY = "qwen-chat.history-notice.v1";
@@ -54,7 +54,7 @@ function parseHistoryPage(data: Record<string, unknown>, payload: Record<string,
   if (typeof revision !== "number" || typeof totalMessages !== "number" || typeof updatedAt !== "number"
     || typeof title !== "string" || !Array.isArray(messages)) throw new Error(LOAD_FAILED);
   return { title, model: isModelId(model) ? model : undefined, useAdapter: optionalBoolean(useAdapter),
-    messages: messages.filter(message => !carriesGeneratedImage(message)).map(parseCloudMessage), pageLength: messages.length, revision, totalMessages, updatedAt };
+    messages: dropGeneratedImages(messages).map(parseCloudMessage), pageLength: messages.length, revision, totalMessages, updatedAt };
 }
 function parseSaveAcknowledgement(data: unknown): SaveAcknowledgement {
   if (!isRecord(data) || !isOneOf(SAVE_STATUSES, data.status)) throw new Error("Invalid save response");
@@ -64,13 +64,13 @@ function parseSaveAcknowledgement(data: unknown): SaveAcknowledgement {
   if (typeof revision !== "number" || !Array.isArray(evictedIds) || !evictedIds.every(id => typeof id === "string")) throw new Error("Invalid save response");
   return { status, revision, evicted: evictedIds, usage: isHistoryUsage(usage) ? usage : undefined };
 }
-const isSavableMessage = (message: Message) => !carriesGeneratedImage(message) && (message.role === "user" || message.state);
+const isSavableMessage = (message: Message) => message.role === "user" || message.state;
 
 export function cloudPayload(chat: Conversation): Pick<Conversation, "title" | "model" | "useAdapter" | "messages"> {
   return {
     title: chat.title.slice(0, 160), model: isModelId(chat.model) ? chat.model : undefined,
     useAdapter: optionalBoolean(chat.useAdapter),
-    messages: chat.messages.filter(isSavableMessage).map(m => ({
+    messages: dropGeneratedImages(chat.messages).filter(isSavableMessage).map(m => ({
       id: m.id, role: m.role, content: m.content,
       ...(m.role === "user" ? { imageName: m.imageName?.slice(0, 160), docsMode: m.docsMode === true ? true : undefined, searchRequested: m.searchRequested === true ? true : undefined } : {
         state: m.state, model: isModelId(m.model) ? m.model : undefined,
@@ -110,7 +110,7 @@ export class CloudHistoryStore {
         if (!e?.chat?.id || !Array.isArray(e.chat.messages) || typeof e.revision !== "number"
           || !hasSupportedModels(e.chat) || (e.operation && !hasSupportedModels(e.operation.payload))) continue;
         if (e.operation && Array.isArray(e.operation.payload.messages)) e.operation = { ...e.operation,
-          payload: { ...e.operation.payload, messages: e.operation.payload.messages.filter(message => !carriesGeneratedImage(message)) } };
+          payload: { ...e.operation.payload, messages: dropGeneratedImages(e.operation.payload.messages) } };
         e.chat = withModelTags({ ...e.chat, ...cloudPayload(e.chat) });
         if (e.fingerprint !== undefined) e.fingerprint = JSON.stringify(cloudPayload(e.chat));
         this.entries.set(e.chat.id, e);
