@@ -28,7 +28,7 @@ All times UTC, 2026-11-16. Overlapping stages are not added.
 | Profile/cache/warmup aggregate | Reported 119.97s ending 17:09:27; includes sub-stages above |
 | Application startup complete | 17:09:36.655; **16m12.2s after update** |
 
-[Detailed stage evidence](../.tools/pod-migration-j46c6ypoxdyi3z-20261116/startup-stage-evidence.json).
+Detailed stage evidence: `startup-stage-evidence.json` in the git-ignored `.tools/pod-migration-j46c6ypoxdyi3z-20261116/` folder, not committed.
 
 ## Acceptance and bindings
 
@@ -47,4 +47,4 @@ All times UTC, 2026-11-16. Overlapping stages are not added.
 
 Unrelated intentionally stopped Flux2 target remains down/404 unchanged. These are short functional checks, not a benchmark. Final quality audit reviewed the existing acceptance evidence and passed without additional tests.
 
-Evidence: [auth/capabilities](../.tools/pod-migration-j46c6ypoxdyi3z-20261116/auth-ready.json), [direct requests](../.tools/pod-migration-j46c6ypoxdyi3z-20261116/smoke-direct.json), [hosted baseline](../.tools/pod-migration-j46c6ypoxdyi3z-20261116/capture-hosted-before.json), [hosted after](../.tools/pod-migration-j46c6ypoxdyi3z-20261116/capture-hosted-after.json), [native reconciliation](../.tools/pod-migration-j46c6ypoxdyi3z-20261116/hosted-native-request-evidence.json), [monitoring](../.tools/pod-migration-j46c6ypoxdyi3z-20261116/monitoring-final.json), [resource states](../.tools/pod-migration-j46c6ypoxdyi3z-20261116/final-resource-state.json), [browser screenshot](../images-in-chat/pod-j46c6ypoxdyi3z-chat-verified.jpg).
+Evidence (kept locally in the git-ignored `.tools/pod-migration-j46c6ypoxdyi3z-20261116/` and `images-in-chat/` folders, not committed): auth/capabilities `auth-ready.json`, direct requests `smoke-direct.json`, hosted baseline `capture-hosted-before.json`, hosted after `capture-hosted-after.json`, native reconciliation `hosted-native-request-evidence.json`, monitoring `monitoring-final.json`, resource states `final-resource-state.json`, [browser screenshot](../../images-in-chat/pod-j46c6ypoxdyi3z-chat-verified.jpg).
