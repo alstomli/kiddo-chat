@@ -93,11 +93,15 @@ export class CloudHistoryStore {
   private running = false;
   private mutationEpoch = 0;
   private loads = new Map<string, Promise<Conversation | null>>();
+  private rejectedOnLoad = new Set<string>();
+  private get rejectedOnLoadKey() { return `${this.key}:rejected-on-load`; }
   constructor(private key: string, private storage: Storage, private rpc: HistoryRpc,
     private changed: () => void, private merge: (chats: Conversation[], removed?: string[]) => void,
     private notify: (message: string) => void, private protectedChat: (id: string) => boolean = () => false) {}
   restore() {
     try {
+      const rejected: unknown = JSON.parse(this.storage.getItem(this.rejectedOnLoadKey) ?? "[]");
+      if (Array.isArray(rejected)) for (const id of rejected) if (typeof id === "string") this.rejectedOnLoad.add(id);
       const rows: HistoryEntry[] = JSON.parse(this.storage.getItem(this.key) ?? "[]");
       if (Array.isArray(rows)) for (const e of rows) {
         if (!e?.chat?.id || !Array.isArray(e.chat.messages) || typeof e.revision !== "number"
@@ -112,7 +116,11 @@ export class CloudHistoryStore {
     } catch { this.durable = false; }
   }
   private persist() {
-    try { this.storage.setItem(this.key, JSON.stringify([...this.entries.values()])); this.durable = true; }
+    try {
+      this.storage.setItem(this.key, JSON.stringify([...this.entries.values()]));
+      this.storage.setItem(this.rejectedOnLoadKey, JSON.stringify([...this.rejectedOnLoad]));
+      this.durable = true;
+    }
     catch { this.durable = false; }
     this.changed();
   }
@@ -135,11 +143,13 @@ export class CloudHistoryStore {
       const supportedRows: HistoryRow[] = [];
       for (const row of rows) {
         if (!isRecord(row)) throw new Error("History unavailable");
-        if (isCurrentModelChat(row)) supportedRows.push(parseHistoryRow(row));
+        if (isCurrentModelChat(row) && !(typeof row.id === "string" && this.rejectedOnLoad.has(row.id))) supportedRows.push(parseHistoryRow(row));
       }
       const mutatedSinceRequest = epoch !== this.mutationEpoch;
       if (mutatedSinceRequest) { this.ready = true; this.changed(); return; }
       if (isHistoryUsage(usage.data)) this.usage = usage.data;
+      const listedIds = new Set(rows.map(row => isRecord(row) ? row.id : undefined));
+      for (const id of this.rejectedOnLoad) if (!listedIds.has(id)) this.rejectedOnLoad.delete(id);
       const ids = new Set(supportedRows.map(r => r.id)); const removed: string[] = [];
       for (const [id, entry] of this.entries) {
         if (entry.revision > 0 && !ids.has(id) && !entry.deleting) {
@@ -181,7 +191,7 @@ export class CloudHistoryStore {
         if (response.error) throw new Error(LOAD_FAILED);
         if (!response.data) { this.entries.delete(id); this.merge([], [id]); this.persist(); return null; }
         if (!isRecord(response.data) || !isRecord(response.data.payload)) throw new Error(LOAD_FAILED);
-        if (!isCurrentModelChat(response.data.payload)) { this.entries.delete(id); this.merge([], [id]); this.persist(); return null; }
+        if (!isCurrentModelChat(response.data.payload)) { this.rejectedOnLoad.add(id); this.entries.delete(id); this.merge([], [id]); this.persist(); return null; }
         const data = parseHistoryPage(response.data, response.data.payload);
         if (revision !== undefined && revision !== data.revision) { changed = true; break; }
         revision = data.revision;
