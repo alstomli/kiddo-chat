@@ -1,0 +1,18 @@
+{
+  "configuration_equal": true,
+  "production_services": true,
+  "base_smoke_passed": true,
+  "cpu_kv_gib": 64,
+  "graph_capture_sizes": [
+    1,
+    2
+  ],
+  "receipt_sha256": {
+    "restored.json": "423da8f9bf1e3dc381c8820f323d4d57ae065105804836b0fe2b4264b65808f2",
+    "cleanup.json": "29003859feec40784fe39de5204045dede5497904a65b7f6f57fd31c877d203c",
+    "disarm.json": "a559d599180c83e812ad583e682aac5cc4c814eb0629ee82009ab79c305829c2"
+  },
+  "test_owner_summary_sha256": "c65ae84c0e907f87f3498f2376b8638929c9b698d88a94a7a62ec2d01ee393dd",
+  "all_helper_pids_exited": true,
+  "independent_lead_restoration_pass": true
+}

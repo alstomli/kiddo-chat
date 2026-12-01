@@ -1,0 +1,14 @@
+node_modules/
+.next/
+.next-integration/
+.next-model-ui/
+.env*
+!.env.example
+*.tsbuildinfo
+*.log
+.local/
+.vercel/
+.DS_Store
+Thumbs.db
+coverage/
+/data/runpod-docs-index.json

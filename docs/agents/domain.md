@@ -1,18 +1,17 @@
 # Domain Docs
 
-How the engineering skills should consume domain documentation for the Qwen chat stack. **This repo holds the shared domain language** for all four repos (`llm-inference-server`, `qwen-chat`, `llm-prometheus`, `llm-grafana`); the others point here.
+How the engineering skills should consume domain documentation for Kiddo Chat.
 
 ## Before exploring, read these
 
-- **`GLOSSARY.md`** at this repo's root: system-wide terms (profile, alias, adapter, acceptance…), shared by all four repos.
-- **`docs/adr/`**: read ADRs that touch the area you're about to work in.
-- **Older decisions** written before this layout: `docs/adr-account-quotas.md`.
+- **`GLOSSARY.md`** at the repo root: system-wide terms (profile, alias, adapter, acceptance…), shared by `inference/`, `chat/`, `prometheus/` and `grafana/`.
+- **`docs/adr/`** at the repo root: read ADRs that touch the area you're about to work in.
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
 
 ## Layout
 
-Single-context: one `GLOSSARY.md` plus `docs/adr/` at this repo's root, serving the whole stack. `qwen-chat` may add its own `GLOSSARY.md` for terms that exist only in the frontend; it never redefines a term from this glossary.
+Single-context: one `GLOSSARY.md` plus `docs/adr/` at the repo root, serving all four folders.
 
 ## Use the glossary's vocabulary
 
@@ -24,4 +23,4 @@ If the concept you need isn't in the glossary yet, that's a signal: either you'r
 
 If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
 
-> _Contradicts ADR-0001 (INT4 W4A16 for the 4bit profile), but worth reopening because…_
+> _Contradicts ADR-0009 (INT4 W4A16 for the 4bit profile), but worth reopening because…_

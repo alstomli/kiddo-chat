@@ -50,6 +50,7 @@ jobs:
           DEPLOY_WEB_SEARCH_ACTION: ${{ inputs.web_search_action || 'keep' }}
           DEPLOY_WEB_SEARCH_VERIFIED_ALIAS: ${{ inputs.verified_model_alias }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+        working-directory: inference
         run: python scripts/deploy-runpod.py
       - name: Check metrics separately
         continue-on-error: true
@@ -57,6 +58,7 @@ jobs:
           RUNPOD_METRICS_TOKEN: ${{ secrets.RUNPOD_METRICS_TOKEN }}
           PROFILE: ${{ inputs.profile }}
           DEPLOYED_POD_ID: ${{ inputs.profile == '4bit' && vars.RUNPOD_4BIT_POD_ID || vars.RUNPOD_BF16_POD_ID }}
+        working-directory: inference
         run: |
           [[ -n "$DEPLOYED_POD_ID" ]] || { echo "The $PROFILE Pod is not configured."; exit 1; }
           if [[ -z "$RUNPOD_METRICS_TOKEN" ]]; then

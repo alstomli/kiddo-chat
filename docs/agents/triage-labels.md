@@ -1,6 +1,6 @@
 # Triage Labels
 
-The skills speak in terms of five canonical triage roles. This file maps those roles to the actual label strings used in the hub tracker (`alstomli/llm-inference-server`), which holds the issues for all four repos.
+The skills speak in terms of five canonical triage roles. This file maps those roles to the actual label strings used in the `alstomli/kiddo-chat` tracker.
 
 | Label in mattpocock/skills | Label in our tracker | Meaning                                  |
 | -------------------------- | -------------------- | ---------------------------------------- |
@@ -12,13 +12,13 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 
-## Repo labels
+## Area labels
 
-Every ticket also carries exactly one label naming the repo its code lands in:
+Every ticket also carries exactly one label naming the folder its code lands in:
 
-| Label                       | Repo                             |
-| --------------------------- | -------------------------------- |
-| `repo:llm-inference-server` | vLLM launcher, Go gateway, deploy, CI |
-| `repo:qwen-chat`            | Next.js frontend                 |
-| `repo:llm-prometheus`       | Prometheus scrape config         |
-| `repo:llm-grafana`          | Grafana dashboards               |
+| Label             | Folder                                |
+| ----------------- | ------------------------------------- |
+| `area:inference`  | vLLM launcher, Go gateway, deploy, CI |
+| `area:chat`       | Next.js frontend                      |
+| `area:prometheus` | Prometheus scrape config              |
+| `area:grafana`    | Grafana dashboards                    |
