@@ -2,42 +2,31 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 const CHAT_ROOT = resolve(import.meta.dirname, "..");
+const BUILD_CACHE_FOLDERS = [".next", ".next-integration"];
+const GENERATED_TYPE_FOLDERS = BUILD_CACHE_FOLDERS.flatMap((cache) => [join(cache, "types"), join(cache, "dev", "types")]);
+const DELETED_ROUTE = join(CHAT_ROOT, "src", "app", "api", "deleted-route-probe", "route.js");
 
-// The folders where the dev server, the build and the integration run leave generated route types.
-const GENERATED_TYPE_FOLDERS = [
-  ".next/types",
-  ".next/dev/types",
-  ".next-integration/types",
-  ".next-integration/dev/types",
-];
-
-// What Next.js generates for a route: an import of the route module. The route was since deleted.
-const STALE_ROUTE_TYPES = 'import "../../src/app/api/deleted-route-probe/route.js";\nexport {};\n';
+function generatedTypesImporting(route: string, generatedTypeFolder: string) {
+  const routeImport = relative(generatedTypeFolder, route).replaceAll("\\", "/");
+  return `import "${routeImport}";\nexport {};\n`;
+}
 
 test("the type check passes when the build cache holds generated types for a deleted route", () => {
-  const planted: string[] = [];
-  const created: string[] = [];
+  const cachesAbsentBeforeTest = BUILD_CACHE_FOLDERS.map((cache) => join(CHAT_ROOT, cache)).filter((cache) => !existsSync(cache));
+  const staleTypeFiles = GENERATED_TYPE_FOLDERS.map((folder) => join(CHAT_ROOT, folder, "deleted-route-probe.ts"));
   try {
-    for (const folder of GENERATED_TYPE_FOLDERS) {
-      const depth = folder.split("/").length;
-      const file = join(CHAT_ROOT, folder, "deleted-route-probe.ts");
-      // Remember the outermost folder this test creates, so a fresh checkout is left without a cache.
-      let outermost = dirname(file);
-      if (!existsSync(outermost)) {
-        while (!existsSync(dirname(outermost))) outermost = dirname(outermost);
-        created.push(outermost);
-      }
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, STALE_ROUTE_TYPES.replace("../../", "../".repeat(depth)));
-      planted.push(file);
+    for (const file of staleTypeFiles) {
+      const generatedTypeFolder = resolve(file, "..");
+      mkdirSync(generatedTypeFolder, { recursive: true });
+      writeFileSync(file, generatedTypesImporting(DELETED_ROUTE, generatedTypeFolder));
     }
-    const run = spawnSync("npm run typecheck", { cwd: CHAT_ROOT, shell: true, encoding: "utf8" });
-    assert.equal(run.status, 0, `npm run typecheck failed:\n${run.stdout}\n${run.stderr}`);
+    const typeCheck = spawnSync("npm run typecheck", { cwd: CHAT_ROOT, shell: true, encoding: "utf8" });
+    assert.equal(typeCheck.status, 0, `generated types for a deleted route must not fail npm run typecheck:\n${typeCheck.stdout}\n${typeCheck.stderr}`);
   } finally {
-    for (const file of planted) rmSync(file, { force: true });
-    for (const folder of created) rmSync(folder, { recursive: true, force: true });
+    for (const file of staleTypeFiles) rmSync(file, { force: true });
+    for (const cache of cachesAbsentBeforeTest) rmSync(cache, { recursive: true, force: true });
   }
 });
