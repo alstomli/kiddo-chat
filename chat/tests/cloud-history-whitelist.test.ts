@@ -30,6 +30,12 @@ function between(text: string, from: string, to: string) {
 const builtKeys = (sql: string) => new Set([...sql.matchAll(/clean := (?:clean \|\| )?jsonb_build_object\('(\w+)'/g)].map(match => match[1]));
 const firstObjectKeys = (sql: string) => new Set([...sql.matchAll(/'(\w+)',(?:m|p)->>'\w+'/g)].map(match => match[1]));
 const sorted = (keys: Iterable<string>) => [...keys].sort();
+// The SQL cleaner may accept fields that no client sends any more (it still accepts generated-image
+// metadata), so every field the client sends must be accepted, not the other way round.
+function assertAccepted(clientKeys: Iterable<string>, sqlKeys: Iterable<string>) {
+  const accepted = new Set(sqlKeys);
+  assert.deepEqual(sorted(clientKeys).filter(key => !accepted.has(key)), [], 'the SQL cleaner drops fields the client sends');
+}
 
 const body = latestFunctionBody('clean_chat_payload');
 const webBody = latestFunctionBody('clean_web_search_metadata');
@@ -46,18 +52,18 @@ const sample = cloudPayload({
 const [userMessage, assistantMessage] = sample.messages;
 const baseKeys = ['content', 'id', 'role'];
 
-test('cloud payload conversation fields match the SQL cleaner whitelist', () => {
+test('cloud payload conversation fields are accepted by the SQL cleaner whitelist', () => {
   const listKeys = [...conversationSql.matchAll(/'(\w+)',messages\)/g)].map(match => match[1]);
-  assert.deepEqual(sorted(Object.keys(sample)), sorted([...builtKeys(conversationSql), ...listKeys]));
+  assertAccepted(Object.keys(sample), [...builtKeys(conversationSql), ...listKeys]);
 });
 
-test('cloud payload user message fields match the SQL cleaner whitelist', () => {
+test('cloud payload user message fields are accepted by the SQL cleaner whitelist', () => {
   assert.deepEqual(sorted(firstObjectKeys(messageBaseSql)), baseKeys, 'SQL keeps id, role and content on every message');
-  assert.deepEqual(sorted(Object.keys(userMessage)), sorted([...baseKeys, ...builtKeys(userSql)]));
+  assertAccepted(Object.keys(userMessage), [...baseKeys, ...builtKeys(userSql)]);
 });
 
-test('cloud payload assistant message fields match the SQL cleaner whitelist', () => {
-  assert.deepEqual(sorted(Object.keys(assistantMessage)), sorted([...baseKeys, ...builtKeys(assistantSql)]));
+test('cloud payload assistant message fields are accepted by the SQL cleaner whitelist', () => {
+  assertAccepted(Object.keys(assistantMessage), [...baseKeys, ...builtKeys(assistantSql)]);
 });
 
 test('cloud payload fixed reply notes match the SQL cleaner notes', () => {
@@ -79,7 +85,6 @@ const nestedMessage = cloudPayload({
   id: 'chat', title: 'title', updatedAt: 1,
   messages: [{
     id: 'a', role: 'assistant', content: '', state: 'complete',
-    generatedImage: { version: 2, mode: 'edit', sourceImageId: 'source-1', prompt: 'draw', requestId: 'request-1', jobId: 'job-1', status: 'completed', cancellationRequested: true },
     docsSources: [{ id: 1, heading: 'Heading', url: 'https://docs.runpod.io/storage/network-volumes' }],
     webSearch: {
       version: 1, runId: 'run-1', outcome: 'completed',
@@ -88,25 +93,18 @@ const nestedMessage = cloudPayload({
   }],
 }).messages[0];
 
-test('cloud payload generated image fields match the SQL cleaner whitelist', () => {
-  const imageSql = between(body, "image := jsonb_build_object('version'", "clean := clean || jsonb_build_object('generatedImage'");
-  const sqlKeys = keysMatching(`jsonb_build_object('version'${imageSql}`, /'(\w+)',(?:image->|m->'generatedImage'|true|'edit')/g);
-  assert.ok(nestedMessage.generatedImage, 'sample keeps its generated image');
-  assert.deepEqual(sorted(Object.keys(nestedMessage.generatedImage)), sorted(sqlKeys));
-});
-
-test('cloud payload docs source fields match the SQL cleaner whitelist', () => {
+test('cloud payload docs source fields are accepted by the SQL cleaner whitelist', () => {
   const sourceSql = between(body, 'for source in select value from jsonb_array_elements(m->', 'end loop;');
   const sqlKeys = keysMatching(sourceSql, /'(\w+)',\(?source->/g);
   assert.ok(nestedMessage.docsSources?.[0], 'sample keeps its docs source');
-  assert.deepEqual(sorted(Object.keys(nestedMessage.docsSources[0])), sorted(sqlKeys));
+  assertAccepted(Object.keys(nestedMessage.docsSources[0]), sqlKeys);
 });
 
-test('cloud payload web search fields match the SQL web metadata whitelist', () => {
+test('cloud payload web search fields are accepted by the SQL web metadata whitelist', () => {
   const sourceSql = between(webBody, 'for source in select value', 'end loop;');
   const resultSql = webBody.slice(webBody.lastIndexOf('return jsonb_build_object('));
   const metadata = nestedMessage.webSearch;
   assert.ok(metadata?.sources[0], 'sample keeps its web search metadata');
-  assert.deepEqual(sorted(Object.keys(metadata)), sorted(keysMatching(resultSql, /'(\w+)',(?:1|run|p->>|sources)/g)));
-  assert.deepEqual(sorted(Object.keys(metadata.sources[0])), sorted(keysMatching(sourceSql, /'(\w+)',(?:run|source->>)/g)));
+  assertAccepted(Object.keys(metadata), keysMatching(resultSql, /'(\w+)',(?:1|run|p->>|sources)/g));
+  assertAccepted(Object.keys(metadata.sources[0]), keysMatching(sourceSql, /'(\w+)',(?:run|source->>)/g));
 });
