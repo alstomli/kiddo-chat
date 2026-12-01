@@ -23,7 +23,7 @@ def expect_status(path, headers, status):
 
 if __name__ == '__main__':
     if not BASE:
-        raise SystemExit('Set RUNPOD_METRICS_URL to the BF16 metrics relay origin')
+        raise SystemExit('Set RUNPOD_METRICS_URL to the 4-bit Pod metrics relay origin')
     if not TOKEN:
         raise SystemExit('Set RUNPOD_METRICS_TOKEN or provide .secrets/metrics-token')
     expect_status('/metrics', {}, 401)
