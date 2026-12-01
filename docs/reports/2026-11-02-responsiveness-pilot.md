@@ -79,7 +79,7 @@ Raw supporting evidence files listed below were removed during project cleanup; 
 - metrics-before.txt / metrics-after.txt: authenticated model/relay snapshots, no bearer tokens saved.
 - grafana-window.json: time series and full window URL; repeated query points may share the same scrape sample.
 - analysis.json: calculated summaries, quality notes and configuration provenance.
-- [Live screenshot](/D:/AILearn/images-in-chat/responsiveness-pilot-2026-11-02.png): captured from the production frontend.
+- [Live screenshot](../../images-in-chat/responsiveness-pilot-2026-11-02.png): captured from the production frontend; kept in the git-ignored `images-in-chat/` folder, not committed.
 
 [Matching Grafana time window](https://grafana-production-5c5e.up.railway.app/d/inference-baseline?from=1793636197513&to=1793636405339)
 

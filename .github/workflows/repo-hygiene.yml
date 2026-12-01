@@ -1,0 +1,19 @@
+name: Repository hygiene
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the tracked files
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test the hygiene check
+        run: python scripts/test_check_repo_hygiene.py
+      - name: Reject archives, files over 2 MiB, non-UTF-8 text and broken relative Markdown links
+        run: python scripts/check-repo-hygiene.py
