@@ -22,6 +22,7 @@ import { useCloudHistory } from "@/lib/use-cloud-history";
 import { browserAuth } from "@/lib/supabase/browser";
 import { accountStorageKey } from "@/lib/account-storage";
 import { DEFAULT_MODEL, UNTAGGED_MODEL, hasAdapter, modelInfo, perModel, answerModelLabel, type ModelId } from "@/lib/models";
+import { removeGeneratedImagesFromBrowser } from "@/lib/image-cleanup";
 import { ModelPicker } from "@/components/model-picker";
 import { allModelStatusRequests, initialModelConnections, updateModelConnection } from "@/lib/model-status";
 const starters = [
@@ -104,6 +105,7 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
   const webAvailable = webSearchForProfile(connection, selectedModel, effectiveAdapter);
   const webUnavailable = attachment ? "Web search is unavailable for image messages." : !webAvailable ? WEB_SEARCH_UNAVAILABLE : "";
 
+  useEffect(() => { removeGeneratedImagesFromBrowser(); }, []);
   useEffect(() => {
     if (!authenticated) return;
     try { const stored = parseConversations(localStorage.getItem(storageKey)); legacyIds.current = new Set(stored.map(chat => chat.id)); setChats(stored); setActiveId(stored[0]?.id ?? null); setDiagnosticRecords([]); setDiagnosticsEnabled(perModel(() => false)); setHistoryNotice(localStorage.getItem(accountStorageKey(HISTORY_NOTICE_KEY, userId)) !== "dismissed"); }
