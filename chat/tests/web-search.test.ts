@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MessageMarkdown } from "../src/components/chat-workspace";
 import { WebSources } from "../src/components/web-sources";
 import { consumeCompletion, validateInput } from "../src/lib/protocol";
-import { parseWebMetadata, parseWebSearchProfiles, webSearchForProfile, validatedWebStream, webEventReader, type WebEvent } from "../src/lib/web-search";
+import { parseWebMetadata, parseWebSearchModel, webSearchUsable, validatedWebStream, webEventReader, type WebEvent } from "../src/lib/web-search";
 import { completedHistory, parseConversations, type Message } from "../src/lib/storage";
 import { cloudPayload, historyMarkdown } from "../src/lib/cloud-history";
 import { POST } from "../src/app/api/chat/route";
@@ -43,16 +43,14 @@ test("source metadata strips raw evidence and rejects unsafe or rebound identiti
   assert.throws(() => events.read("web-sources", { ...metadata, sequence: 2, sources: [{ ...source, url: "https://other.com/" }] }));
 });
 
-test("web capabilities distinguish verified base and adapter aliases", () => {
-  const capability = { webSearchAvailable: false, webSearchProfiles: parseWebSearchProfiles([
-    { useAdapter: true, available: false, model: "unverified-adapter" }, { useAdapter: false, available: true, model: "verified-base" },
-  ]) };
-  assert.equal(webSearchForProfile(capability, "bf16", true), false);
-  assert.equal(webSearchForProfile(capability, "bf16", false), true);
-  assert.equal(webSearchForProfile({ webSearchAvailable: true }, "bf16", false), false);
-  const fourBit = { webSearchProfiles: parseWebSearchProfiles([{ useAdapter: false, available: true, model: "qwen-4bit" }]) };
-  assert.equal(webSearchForProfile(fourBit, "4bit"), true);
-  assert.equal(parseWebSearchProfiles([{ useAdapter: false, available: true }, { useAdapter: false, available: false }]), undefined);
+test("web capability comes from the one base model entry, with or without the old useAdapter field", () => {
+  for (const entry of [{ model: "qwen-4bit", available: true }, { model: "qwen-4bit", useAdapter: false, available: true }])
+    assert.equal(webSearchUsable({ webSearchModel: parseWebSearchModel([entry]) }), true);
+  assert.equal(webSearchUsable({ webSearchModel: parseWebSearchModel([{ model: "qwen-4bit", available: false }]) }), false);
+  assert.equal(webSearchUsable({ webSearchModel: parseWebSearchModel([{ useAdapter: true, available: true, model: "adapter" }, { useAdapter: false, available: false, model: "base" }]) }), false);
+  assert.equal(webSearchUsable({}), false);
+  assert.equal(parseWebSearchModel([{ available: true }, { useAdapter: false, available: false }]), undefined);
+  assert.equal(parseWebSearchModel([{ useAdapter: "no", available: true }]), undefined);
 });
 
 test("server and browser parse split UTF-8 SSE, preserving deltas and run-scoped sources", async () => {
@@ -94,9 +92,9 @@ test("citations resolve only registered message sources and never rewrite code",
 });
 
 test("browser, cloud and exports preserve compact citations without putting metadata into model messages", () => {
-  const [chat] = parseConversations(JSON.stringify([{ id: "chat", title: "Web", updatedAt: 1, messages: [
+  const [chat] = parseConversations(JSON.stringify([{ id: "chat", title: "Web", updatedAt: 1, model: "4bit", messages: [
     { id: "u", role: "user", content: "Look up", searchRequested: true },
-    { id: "a", role: "assistant", content: "Found [S1]", state: "complete", webSearch: { ...metadata, sources: [{ ...source, body: "do not persist" }] } },
+    { id: "a", role: "assistant", content: "Found [S1]", state: "complete", model: "4bit", webSearch: { ...metadata, sources: [{ ...source, body: "do not persist" }] } },
   ] }]));
   assert.deepEqual(chat.messages[1].webSearch, metadata);
   const payload = cloudPayload(chat);
@@ -109,22 +107,22 @@ test("browser, cloud and exports preserve compact citations without putting meta
 
 test("authenticated API automatically enables eligible text, falls back when unsupported, and fails closed on unconfirmed tools", async context => {
   const saved = { ...process.env }; let available = true; let accepted = true; let forwarded: Record<string, unknown> | undefined; let abortDuringHealth: (() => void) | undefined; const forwardedBody = () => forwarded;
-  Object.assign(process.env, { NODE_ENV: "production", RUNPOD_BF16_CHAT_URL: "https://gateway.example", RUNPOD_BF16_CHAT_TOKEN: "x".repeat(48) });
+  Object.assign(process.env, { NODE_ENV: "production", RUNPOD_4BIT_CHAT_URL: "https://gateway.example", RUNPOD_4BIT_CHAT_TOKEN: "x".repeat(48) });
   context.mock.method(globalThis, "fetch", async (...[url, init]: Parameters<typeof fetch>) => {
     const auth = authResponse(url, init); if (auth) return auth;
     if (String(url).endsWith("/health")) {
       abortDuringHealth?.();
-      return Response.json({ ready: true, model: "qwen-bf16", settingsVersion: 1, accountQuotaVersion: 1, accountQuotasEnforced: true, adapterToggleVersion: 1, adapterToggleAvailable: true, limits: SETTINGS_MAX, webSearchVersion: 1, webSearchAvailable: available, webSearch: { models: [{ useAdapter: false, available }] } });
+      return Response.json({ ready: true, model: "qwen-4bit", settingsVersion: 1, accountQuotaVersion: 1, accountQuotasEnforced: true, limits: SETTINGS_MAX, webSearchVersion: 1, webSearchAvailable: available, webSearch: { models: [{ model: "qwen-4bit", available }] } });
     }
     forwarded = JSON.parse(String(init?.body));
-    return new Response(available ? webStream : 'data: {"choices":[{"delta":{"content":"Plain answer"}}]}\n\ndata: [DONE]\n\n', { headers: { "X-Chat-Adapter-Enabled": "false", ...(accepted ? { "X-Chat-Web-Search": "1" } : {}) } });
+    return new Response(available ? webStream : 'data: {"choices":[{"delta":{"content":"Plain answer"}}]}\n\ndata: [DONE]\n\n', { headers: { ...(accepted ? { "X-Chat-Web-Search": "1" } : {}) } });
   });
   const headers = { Origin: "https://chat.example", Cookie: cookieHeader(issueSession()).split(";")[0], "Content-Type": "application/json" };
-  const request = (signal?: AbortSignal) => new Request("https://chat.example/api/chat", { method: "POST", headers, signal, body: JSON.stringify({ model: "bf16", messages }) });
+  const request = (signal?: AbortSignal) => new Request("https://chat.example/api/chat", { method: "POST", headers, signal, body: JSON.stringify({ messages }) });
   try {
     assert.equal((await POST(new Request("https://chat.example/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages }) }))).status, 401);
-    const status = await (await GET(new Request("https://chat.example/api/status?model=bf16", { headers }))).json();
-    assert.equal(status.webSearchAvailable, true);
+    const status = await (await GET(new Request("https://chat.example/api/status", { headers }))).json();
+    assert.equal(status.webSearchModel.available, true);
     const response = await POST(request()); assert.equal(response.status, 200); assert.equal(response.headers.get("X-Chat-Web-Search"), "1");
     assert.match(await response.text(), /web-sources/); assert.deepEqual(forwarded?.webSearch, { version: 1, mode: "auto" });
     accepted = false; assert.equal((await POST(request())).status, 503);
@@ -145,7 +143,7 @@ test("automatic direct answers do not claim a search or strip ordinary links", (
   const message: Message = { id: "direct", role: "assistant", content: "Read [the supplied link](https://example.com/supplied)", state: "complete", webSearch: { ...metadata, sources: [] } };
   assert.equal(renderToStaticMarkup(createElement(WebSources, { message })), "");
   assert.match(renderToStaticMarkup(createElement(MessageMarkdown, { message })), /href="https:\/\/example.com\/supplied"/);
-  const exported = historyMarkdown([{ id: "c", title: "Direct", updatedAt: 1, messages: [message] }]);
+  const exported = historyMarkdown([{ id: "c", title: "Direct", updatedAt: 1, model: "4bit", messages: [message] }]);
   assert.match(exported, /Reply: completed/);
   assert.doesNotMatch(exported, /Web search: completed/);
 });

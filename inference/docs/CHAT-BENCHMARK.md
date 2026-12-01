@@ -1,7 +1,7 @@
 # Concurrent text and image benchmark
 
 `scripts/benchmark-chat.py` compares one text request, two simultaneous text
-requests, and simultaneous text plus image requests against the **same BF16
+requests, and simultaneous text plus image requests against the **same 4-bit
 gateway and base weights**. It changes no server configuration. By default it
 warms the text and image paths sequentially, then runs the three scenarios once
 (seven total completions). Repetitions are separated by a 65-second cooldown.
@@ -15,7 +15,7 @@ these capabilities before sending completions. It does not turn them on or
 restart the Pod. It bypasses the website and measures the client-to-gateway
 path; it cannot measure browser upload, Vercel or UI rendering overhead.
 
-Set `RUNPOD_BF16_CHAT_URL` and `RUNPOD_BF16_CHAT_TOKEN` privately in the process
+Set `RUNPOD_4BIT_CHAT_URL` and `RUNPOD_4BIT_CHAT_TOKEN` privately in the process
 environment. Credentials are never accepted on the command line or included
 in reports. Provide an existing representative image within the gateway's byte,
 dimension and format limits (currently 256 KiB and 2,048 pixels per edge).
@@ -46,9 +46,8 @@ window to clear before rerunning.
 `--cache-mode isolated` (default) requests fresh prefix-cache salts to avoid
 giving later identical text prompts a prefix-cache advantage. This does **not**
 clear multimodal processor/encoder caches. `--cache-mode reuse` measures the
-normal prefix-reuse path. Compare reports using the same cache mode. A base
-model selection is verified on every response when adapter switching exists;
-the benchmark does not mix adapter text with base-model image inference.
+normal prefix-reuse path. Compare reports using the same cache mode. The
+expected model alias (`--expected-model`, default `qwen-4bit`) is verified on every response.
 
 ## Interpret the report
 

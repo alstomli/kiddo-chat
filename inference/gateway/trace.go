@@ -126,7 +126,7 @@ func (s *chatState) traceRequest(phase string, payload map[string]any, settings 
 			}
 		}
 	}
-	s.traceRecord("request", map[string]any{"sent": snapshot, "effective": map[string]any{"useAdapter": s.adapter, "settings": settings.ints, "reuseCachedPrefixes": settings.reuse}})
+	s.traceRecord("request", map[string]any{"sent": snapshot, "effective": map[string]any{"settings": settings.ints, "reuseCachedPrefixes": settings.reuse}})
 }
 func (s *chatState) traceResponse(raw any) {
 	if s.diagnostic == nil {

@@ -14,7 +14,7 @@ import time
 
 TOKEN = 'integration-test-token-' + 'x' * 40
 IMAGE_INPUT = os.environ.get('CHAT_FIXTURE_IMAGE_INPUT') == 'true'
-ADAPTER = IMAGE_INPUT or os.environ.get('CHAT_FIXTURE_ADAPTER') == 'true'
+MODEL = 'qwen-4bit'
 IMAGE_PROMPT_TOKENS = 900
 tokenized_images = deque(maxlen=32)
 tokenized_lock = threading.Lock()
@@ -24,7 +24,7 @@ def image_prompt(body):
     messages = body['messages']
     latest = messages[-1]
     text, image = latest['content']
-    assert latest['role'] == 'user' and body['model'] == 'qwen-bf16-base'
+    assert latest['role'] == 'user' and body['model'] == MODEL
     assert all(isinstance(message['content'], str) for message in messages[:-1])
     assert text['type'] == 'text' and isinstance(text['text'], str) and text['text'].strip()
     assert image['type'] == 'image_url'
@@ -41,8 +41,7 @@ def image_signature(body):
 
 class Model(BaseHTTPRequestHandler):
     def do_GET(self):
-        cards = ([{'id': 'qwen-bf16-base', 'max_model_len': 40960}, {'id': 'qwen-bf16', 'parent': 'qwen-bf16-base'}]
-                 if ADAPTER else [{'id': 'qwen-bf16', 'max_model_len': 40960}])
+        cards = [{'id': MODEL, 'max_model_len': 40960}]
         data = json.dumps({'data': cards}).encode() if self.path == '/v1/models' else b''
         self.send_response(200); self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
 
@@ -78,10 +77,8 @@ class Model(BaseHTTPRequestHandler):
         try:
             if is_image:
                 words = ['Fixture received ', f"the image using {body['model']}."]
-            elif ADAPTER:
-                words = [f"Fixture response using {body['model']}. "] * 4
             else:
-                words = ['Hello ', 'from ', 'the integration fixture.']
+                words = [f"Fixture response using {body['model']}. "] * 4
             for word in (['sample '] * 100 if slow else words):
                 data = {'choices': [{'delta': {'content': word}}]}
                 self.wfile.write(('data: ' + json.dumps(data) + '\n\n').encode()); self.wfile.flush(); time.sleep(0.1)
@@ -113,11 +110,9 @@ if __name__ == '__main__':
                'CHAT_HOST': '127.0.0.1' if os.environ.get('CHAT_TEST_FIXTURE_PYTHON') else '0.0.0.0',
                'CHAT_PORT': os.environ.get('CHAT_FIXTURE_PORT', '8001'),
                'VLLM_PORT': str(model_port), 'VLLM_API_KEY': '',
-               'SERVED_MODEL_NAME': 'qwen-bf16',
-               'MODEL_PROFILE': 'bf16',
+               'SERVED_MODEL_NAME': MODEL,
+               'MODEL_PROFILE': '4bit',
                'CHAT_IMAGE_INPUT_ENABLED': str(IMAGE_INPUT).lower(),
-               'LORA_ADAPTER_PATH': 'fixture-adapter' if ADAPTER else '',
-               'VLLM_BASE_MODEL_NAME': 'qwen-bf16-base' if ADAPTER else 'qwen-bf16',
                'CHAT_REQUIRE_USER_ID': 'true', 'MAX_MODEL_LEN': '40960',
                'MAX_NUM_SEQS': '2', 'CHAT_USER_MAX_CONCURRENT': '1',
                'CHAT_USER_MAX_WAITING': '1', 'CHAT_USER_RATE_LIMIT_PER_MINUTE': '6'}

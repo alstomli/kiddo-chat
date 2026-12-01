@@ -1,5 +1,5 @@
 import { isRecord } from "./narrowing";
-import { DEFAULT_MODEL, perModel, type ModelId } from "./models";
+import { MODEL, type ModelId } from "./models";
 export const SETTINGS_KEY = "qwen-chat.settings.v1";
 export const MODEL_SETTINGS_KEY = "qwen-chat.model-settings.v1";
 export const DEFAULT_SETTINGS = {
@@ -74,11 +74,14 @@ export function parseSettings(raw: string | null): ChatSettings {
   try { return fitSettings(JSON.parse(raw ?? "null")); } catch { return { ...DEFAULT_SETTINGS }; }
 }
 
-export type ModelSettings = Record<ModelId, ChatSettings>;
-export function parseModelSettings(raw: string | null): ModelSettings {
-  let value;
+export type StoredModelSettings = Record<ModelId, ChatSettings>;
+export function parseModelSettings(raw: string | null): ChatSettings {
+  let value: unknown;
   try { value = JSON.parse(raw ?? "null"); } catch { value = null; }
-  return perModel(id => value?.[id] ? fitSettings(value[id]) : { ...DEFAULT_SETTINGS });
+  return isRecord(value) && value[MODEL.id] ? fitSettings(value[MODEL.id]) : { ...DEFAULT_SETTINGS };
+}
+export function storedModelSettings(settings: ChatSettings): StoredModelSettings {
+  return { [MODEL.id]: settings };
 }
 
 export function parseServerLimits(value: unknown): ChatSettings {
@@ -102,10 +105,10 @@ export function gatewaySettings(settings: ChatSettings, limits: ChatSettings): O
 }
 
 export function fitMessages<T extends { role: string; content: string }>(
-  messages: T[], settings: ChatSettings, temperature: number, model: ModelId = DEFAULT_MODEL, useAdapter?: boolean, image?: string,
+  messages: T[], settings: ChatSettings, temperature: number, image?: string,
 ): T[] {
   const result = [...messages];
-  const requestOverhead = jsonBytes({ model, useAdapter, messages: [], max_tokens: settings.outputTokens, temperature, settings, image, stream: true }) - 2;
+  const requestOverhead = jsonBytes({ messages: [],max_tokens: settings.outputTokens, temperature, settings, image, stream: true }) - 2;
   const oversized = () => {
     if (result.length > settings.historyMessages) return true;
     const bytes = jsonBytes(result);

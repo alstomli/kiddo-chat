@@ -43,7 +43,7 @@ export function useCloudHistory(userId: string, authenticated: boolean, loaded: 
       const previous = checkpoints.current.get(chat.id);
       if (previous?.chat === chat) continue;
       const last = chat.messages.at(-1);
-      const marker = `${chat.messages.length}:${last?.id}:${last?.state ?? "streaming"}:${chat.model}:${chat.useAdapter}`;
+      const marker = `${chat.messages.length}:${last?.id}:${last?.state ?? "streaming"}:${chat.model}`;
       checkpoints.current.set(chat.id, { chat, marker });
       const reachedPromptOrTerminalCheckpoint = previous?.marker !== marker;
       if (!reachedPromptOrTerminalCheckpoint) continue;

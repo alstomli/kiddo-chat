@@ -1,4 +1,3 @@
-import { isModelId } from "./models";
 import { hasOnlyKeys, isOneOf, isRecord } from "./narrowing";
 
 export const WEB_SEARCH_HEADER = "X-Chat-Web-Search";
@@ -13,20 +12,18 @@ export type WebSearchRequest = { version: 1; mode: typeof WEB_SEARCH_MODES[numbe
 export type WebSource = { runId: string; sourceId: string; title: string; url: string; retrievedAt: string; evidenceKind: "search" | "page" };
 export type WebSearchMetadata = { version: 1; runId: string; outcome: typeof WEB_SEARCH_OUTCOMES[number]; sources: WebSource[] };
 export type WebStatus = typeof WEB_STATUSES[number];
-export type WebSearchProfile = { useAdapter: boolean; available: boolean };
-export function parseWebSearchProfiles(value: unknown): WebSearchProfile[] | undefined {
+export type WebSearchModel = { available: boolean };
+export function parseWebSearchModel(value: unknown): WebSearchModel | undefined {
   if (!Array.isArray(value) || value.length < 1 || value.length > 2) return undefined;
-  const result: WebSearchProfile[] = [];
-  for (const p of value) {
-    if (!p || typeof p.useAdapter !== "boolean" || typeof p.available !== "boolean" || result.some(x => x.useAdapter === p.useAdapter)) return undefined;
-    result.push({ useAdapter: p.useAdapter, available: p.available });
+  const baseEntries: WebSearchModel[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry.available !== "boolean" || (entry.useAdapter !== undefined && typeof entry.useAdapter !== "boolean")) return undefined;
+    if (entry.useAdapter !== true) baseEntries.push({ available: entry.available });
   }
-  return result;
+  return baseEntries.length === 1 ? baseEntries[0] : undefined;
 }
-export function webSearchForProfile(capability: { webSearchProfiles?: WebSearchProfile[]; webSearchAvailable?: boolean }, model: string, useAdapter?: boolean) {
-  if (!isModelId(model)) return false;
-  const requestedProfile = capability.webSearchProfiles?.find(p => p.useAdapter === (useAdapter ?? false));
-  return requestedProfile?.available === true;
+export function webSearchUsable(capability: { webSearchModel?: WebSearchModel }) {
+  return capability.webSearchModel?.available === true;
 }
 export type WebEvent = { version: 1; runId: string; sequence: number } & (
   { type: "web-status"; status: WebStatus } | { type: "web-sources"; sources: WebSource[] } |

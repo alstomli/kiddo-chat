@@ -32,18 +32,8 @@ type Gateway struct {
 }
 
 func New(c Config) (*Gateway, error) {
-	selected, ok := profiles[c.ModelProfile]
-	if !ok {
-		return nil, errProfile
-	}
-	if !selected.adapter && c.BaseModel != "" {
-		return nil, noAdapter(c.ModelProfile)
-	}
 	if len([]rune(c.Token)) < 32 {
 		return nil, errors.New("a chat token of at least 32 characters is required")
-	}
-	if c.BaseModel != "" && c.BaseModel == c.Model {
-		return nil, errors.New("base and adapter aliases must be distinct")
 	}
 	if c.Context < 256 {
 		return nil, errors.New("invalid model context")
@@ -175,17 +165,7 @@ func (g *Gateway) servingContext(parent context.Context, target string) (int, er
 			models[id] = card
 		}
 	}
-	if g.cfg.BaseModel != "" && models[g.cfg.Model]["parent"] != g.cfg.BaseModel {
-		return 0, errors.New("adapter lineage unavailable")
-	}
-	selected := models[target]
-	capacity := selected["max_model_len"]
-	if capacity == nil {
-		if parent, ok := selected["parent"].(string); ok {
-			capacity = models[parent]["max_model_len"]
-		}
-	}
-	n, ok := asInt(capacity)
+	n, ok := asInt(models[target]["max_model_len"])
 	if !ok || n < 256 {
 		return 0, errors.New("serving context unavailable")
 	}
@@ -205,11 +185,6 @@ func (g *Gateway) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	capacity, e := g.servingContext(ctx, g.cfg.Model)
-	if e == nil && g.cfg.BaseModel != "" {
-		var base int
-		base, e = g.servingContext(ctx, g.cfg.BaseModel)
-		capacity = min(capacity, base)
-	}
 	if e != nil {
 		writeError(w, 503, "Model unavailable")
 		return
@@ -220,22 +195,14 @@ func (g *Gateway) health(w http.ResponseWriter, r *http.Request) {
 	}
 	limits["contextTokens"] = min(capacity, 40960)
 	limits["reuseCachedPrefixes"] = true
-	adapter := g.cfg.BaseModel != ""
-	adapterVersion := 0
-	if adapter {
-		adapterVersion = 1
-	}
 	diagnosticsVersion := 0
 	if g.cfg.Diagnostics {
 		diagnosticsVersion = 1
 	}
-	result := map[string]any{"ready": true, "model": g.cfg.Model, "settingsVersion": 1, "docsModeVersion": 1, "accountQuotaVersion": 1, "accountQuotasEnforced": g.cfg.RequireUserID, "adapterToggleVersion": adapterVersion, "adapterToggleAvailable": adapter, "diagnosticsVersion": diagnosticsVersion, "admission": g.admission.snapshot(), "limits": limits}
+	result := map[string]any{"ready": true, "model": g.cfg.Model, "settingsVersion": 1, "docsModeVersion": 1, "accountQuotaVersion": 1, "accountQuotasEnforced": g.cfg.RequireUserID, "diagnosticsVersion": diagnosticsVersion, "admission": g.admission.snapshot(), "limits": limits}
 	result["webSearchVersion"] = 1
 	result["webSearchAvailable"] = g.webReason(g.cfg.Model) == "ready"
-	webModels := []any{map[string]any{"model": g.cfg.Model, "useAdapter": g.cfg.BaseModel != "", "available": g.webReason(g.cfg.Model) == "ready", "reason": g.webReason(g.cfg.Model)}}
-	if g.cfg.BaseModel != "" {
-		webModels = append(webModels, map[string]any{"model": g.cfg.BaseModel, "useAdapter": false, "available": g.webReason(g.cfg.BaseModel) == "ready", "reason": g.webReason(g.cfg.BaseModel)})
-	}
+	webModels := []any{map[string]any{"model": g.cfg.Model, "available": g.webReason(g.cfg.Model) == "ready", "reason": g.webReason(g.cfg.Model)}}
 	result["webSearch"] = map[string]any{"provider": "tavily", "reason": g.webReason(g.cfg.Model), "models": webModels, "limits": map[string]int{"searches": 2, "pages": 3, "modelCalls": 5, "evidenceTokens": 6000, "pageTokens": 1500, "timeoutSeconds": 240}}
 	if g.cfg.ImageInput {
 		result["imageInputVersion"] = 1
@@ -249,7 +216,6 @@ type chatState struct {
 	w          http.ResponseWriter
 	diagnostic map[string]any
 	trace      *traceState
-	adapter    bool
 	image      bool
 	started    time.Time
 }
@@ -258,9 +224,6 @@ func (s *chatState) headers() {
 	if s.diagnostic != nil {
 		raw, _ := json.Marshal(s.diagnostic)
 		s.w.Header().Set("X-Chat-Diagnostics", string(raw))
-	}
-	if s.gateway.cfg.BaseModel != "" {
-		s.w.Header().Set("X-Chat-Adapter-Enabled", strconv.FormatBool(s.adapter))
 	}
 }
 func (s *chatState) fail(status int, message, rejection string, retry int) {
@@ -303,7 +266,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		}
 		user = strings.ToLower(ids[0])
 	}
-	s := chatState{gateway: g, w: w, adapter: g.cfg.BaseModel != "", started: time.Now()}
+	s := chatState{gateway: g, w: w, started: time.Now()}
 	requested := r.Header.Get("X-Chat-Diagnostics") == "1"
 	if requested && !g.cfg.Diagnostics {
 		writeError(w, 403, "Request diagnostics are disabled")
@@ -356,18 +319,11 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		s.fail(400, "This model does not accept images.", "image_unsupported", 0)
 		return
 	}
-	if selected, exists := value["useAdapter"]; exists {
-		enabled, ok := selected.(bool)
-		if !ok || g.cfg.BaseModel == "" {
-			s.fail(400, "Invalid chat request", "", 0)
-			return
-		}
-		s.adapter = enabled
+	if _, exists := value["useAdapter"]; exists {
+		s.fail(400, "Invalid chat request", "", 0)
+		return
 	}
 	selectedModel := g.cfg.Model
-	if g.cfg.BaseModel != "" && !s.adapter {
-		selectedModel = g.cfg.BaseModel
-	}
 	webMode, e := validateWebSearch(value["webSearch"], value)
 	if e != nil {
 		s.fail(400, "Invalid web search request", "web_invalid", 0)
@@ -404,10 +360,6 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	if utf16Len(messages[len(messages)-1].Content.(string)) > settings.ints["inputCharacters"] || len(messages) > settings.ints["historyMessages"] || historyBytes(messages) > settings.ints["historyBytes"] || maximum+settings.ints["safetyTokens"] >= settings.ints["contextTokens"] {
 		s.fail(400, "Invalid chat request", "", 0)
-		return
-	}
-	if hasImage && s.adapter {
-		s.fail(400, "Turn off the BF16 adapter to attach an image.", "image_adapter", 0)
 		return
 	}
 	system := systemPrompt

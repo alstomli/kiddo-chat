@@ -15,7 +15,7 @@ export async function checkBrowserTimings(base, authFixture, admissionIs) {
     await page.getByRole('button', { name: 'Continue with Google', exact: true }).click();
     await page.getByRole('button', { name: 'Model online' }).waitFor();
     await page.getByRole('button', { name: 'Your workspace' }).click();
-    const settings = page.locator('details.model-settings-section').filter({ hasText: 'Qwen3.8-27B-bf16' });
+    const settings = page.locator('details.model-settings-section').filter({ hasText: 'Qwen3.8-27B-4bit' });
     await settings.locator('summary').click();
     await settings.getByRole('switch', { name: 'Request diagnostics', exact: true }).check();
     await page.getByRole('button', { name: 'Close dialog' }).click();

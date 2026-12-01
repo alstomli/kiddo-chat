@@ -1,4 +1,1 @@
 docs/reports/2026-11-02-responsiveness-pilot.md ../../images-in-chat/responsiveness-pilot-2026-11-02.png
-docs/reports/runpod-0.20.0-restore-j46c6ypoxdyi3z-20261116.md ../../images-in-chat/pod-j46c6ypoxdyi3z-0.20.0-base-trace.jpg
-docs/reports/runpod-0.20.0-restore-j46c6ypoxdyi3z-20261116.md ../../images-in-chat/pod-j46c6ypoxdyi3z-0.20.0-adapter-trace.jpg
-docs/reports/runpod-migration-j46c6ypoxdyi3z-20261116.md ../../images-in-chat/pod-j46c6ypoxdyi3z-chat-verified.jpg

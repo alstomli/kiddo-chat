@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
-"""Profile acceptance for a serving Pod, run from a workstation through the public gateway.
+"""Acceptance for the 4-bit serving Pod, run from a workstation through the public gateway.
 
-Derived from the 2026-11-14 batch-eight acceptance, generalized to any profile.
 It assumes a NEW or idle Pod: it never changes Pod configuration and has no
-rollback machinery. Rolling back means switching traffic to another profile.
+rollback machinery.
 
 Waves (each sends exactly `concurrency` requests at once with known answers):
   short        512 tokens in / 128 out, all must reach `concurrency` active
   medium       2048 in / 256 out, plus queued and active cancellation probes
-  mixed        base text, adapter text (only if the profile has one), vision
+  mixed        base text, vision
   nearcontext  context - 128 - 32 tokens in
   tool         one web-search request in `required` mode
 
 Usage:
-  python acceptance.py --profile 4bit --pod <POD_ID> --concurrency 4 prepare
-  python acceptance.py --profile 4bit --pod <POD_ID> --concurrency 4 all
-Results go to acceptance-results/<profile>-<UTC> (git-ignored) or --run-dir.
+  python acceptance.py --pod <POD_ID> --concurrency 4 prepare
+  python acceptance.py --pod <POD_ID> --concurrency 4 all
+Results go to acceptance-results/4bit-<UTC> (git-ignored) or --run-dir.
 """
 from __future__ import annotations
 
@@ -48,12 +47,12 @@ MAX_WALL = 240
 WAVES = ('short', 'medium', 'mixed', 'nearcontext')
 IDLE_GAUGES = ('vllm:num_requests_running', 'vllm:num_requests_waiting')
 
-PROFILES = {
-    'bf16': {'base_alias': 'qwen-bf16-base', 'adapter_alias': 'qwen-bf16', 'kv_cache_dtype': None,
-             'model_path': '/workspace/qwen-bf16/model', 'min_ram_headroom_gib': 32, 'min_shm_gib': 8},
-    '4bit': {'base_alias': 'qwen-4bit', 'adapter_alias': None, 'kv_cache_dtype': 'fp8',
-             'model_path': '/workspace/qwen-4bit/model', 'min_ram_headroom_gib': 8, 'min_shm_gib': 4},
-}
+ALIAS = 'qwen-4bit'
+KV_CACHE_DTYPE = 'fp8'
+MODEL_PATH = '/workspace/qwen-4bit/model'
+MIN_RAM_HEADROOM_GIB = 8
+MIN_SHM_GIB = 4
+RESULT_PREFIX = '4bit'
 
 
 def load_bench():
@@ -66,7 +65,6 @@ def load_bench():
 
 @dataclass
 class Config:
-    profile: str
     pod: str
     concurrency: int
     waiting: int
@@ -74,10 +72,6 @@ class Config:
     token_file: Path
     run_dir: Path
     model_path: str
-
-    @property
-    def spec(self):
-        return PROFILES[self.profile]
 
     @property
     def host(self):
@@ -116,7 +110,7 @@ def execute(cfg, code, timeout=25):
 
 def build_prompt_code(cfg, seed=12345):
     params = {'model_path': cfg.model_path, 'concurrency': cfg.concurrency, 'context': cfg.context,
-              'safety': SAFETY_TOKENS, 'adapter': bool(cfg.spec['adapter_alias']), 'seed': seed}
+              'safety': SAFETY_TOKENS, 'seed': seed}
     return f'PARAMS = {params!r}\n' + (HERE / 'remote_prompts.py').read_text(encoding='utf-8')
 
 
@@ -131,10 +125,6 @@ def png_uri():
 
 # ---------- pure checks (unit tested) ----------
 
-def expected_model(cfg, use_adapter):
-    return cfg.spec['adapter_alias'] if use_adapter else cfg.spec['base_alias']
-
-
 def arithmetic_correct(answer):
     numbers = re.findall(r'(?<![\w.])-?\d+(?:\.\d+)?', answer)
     return bool(numbers) and all(x == '4' for x in numbers)
@@ -147,16 +137,11 @@ def vision_correct(answer):
 
 def check_headers(cfg, row, headers):
     h = {k.lower(): v for k, v in headers}
-    adapter_header = h.get('x-chat-adapter-enabled')
-    if cfg.spec['adapter_alias']:
-        assert adapter_header == str(row['useAdapter']).lower(), 'Adapter header'
-    else:
-        assert adapter_header in (None, 'false'), 'Adapter header on a profile without adapter'
     assert h.get('x-context-trimmed') == '0' and h.get('cache-control') == 'no-store', 'Trim/cache contract'
     if row['vision']:
         assert h.get('x-chat-image-accepted') == 'true', 'Vision header'
     diagnostic = json.loads(h['x-chat-diagnostics'])
-    assert diagnostic['model'] == expected_model(cfg, row['useAdapter']), 'Model diagnostics'
+    assert diagnostic['model'] == ALIAS, 'Model diagnostics'
     assert diagnostic['gatewayTrimmedMessages'] == 0, 'Trim diagnostics'
     if not row['vision']:
         assert diagnostic['inputTokensAfter'] == row['target_input_tokens'], 'Exact input token count'
@@ -170,16 +155,13 @@ def arg_value(args, key):
 
 
 def validate_status(cfg, row, baseline=None, idle=True):
-    """Engine, gateway and resource contract for the profile. `row` comes from remote_status.py."""
-    spec = cfg.spec
+    """Engine, gateway and resource contract. `row` comes from remote_status.py."""
     assert len(row['processes']) == 1, 'Engine count'
     args = row['processes'][0]['args']
     assert arg_value(args, '--max-num-seqs') == str(cfg.concurrency), 'Engine setting --max-num-seqs'
     assert arg_value(args, '--max-model-len') == str(cfg.context), 'Engine setting --max-model-len'
-    assert spec['base_alias'] in args[args.index('--served-model-name') + 1:], 'Served base alias'
-    if spec['kv_cache_dtype']:
-        assert arg_value(args, '--kv-cache-dtype') == spec['kv_cache_dtype'], 'KV cache dtype'
-    assert ('--enable-lora' in args) == bool(spec['adapter_alias']), 'LoRA flag matches profile'
+    assert ALIAS in args[args.index('--served-model-name') + 1:], 'Served alias'
+    assert arg_value(args, '--kv-cache-dtype') == KV_CACHE_DTYPE, 'KV cache dtype'
     gh = row['gateway_health']
     a = gh.get('admission', {})
     assert row['health_status'] == 200 and row['gateway_http'] == 200 and gh.get('ready'), 'Readiness'
@@ -191,8 +173,8 @@ def validate_status(cfg, row, baseline=None, idle=True):
         assert a.get('activeRequests') == 0 and a.get('waitingRequests') == 0, 'Gateway not idle'
         assert all(row['idle_counts'].get(k, 0) == 0 for k in IDLE_GAUGES), 'Engine not idle'
     m = row['memory']
-    assert m['memory.max'] - m['memory.current'] >= spec['min_ram_headroom_gib'] * 1024**3, 'RAM headroom'
-    assert m['shm_available_bytes'] >= spec['min_shm_gib'] * 1024**3, 'Shared memory headroom'
+    assert m['memory.max'] - m['memory.current'] >= MIN_RAM_HEADROOM_GIB * 1024**3, 'RAM headroom'
+    assert m['shm_available_bytes'] >= MIN_SHM_GIB * 1024**3, 'Shared memory headroom'
     if baseline:
         b = baseline['memory']
         assert m['memory.swap.current'] <= b['memory.swap.current'], 'Swap growth'
@@ -205,7 +187,6 @@ def check_corpus(cfg, rows):
         assert len(part) == cfg.concurrency, f'{wave}: expected {cfg.concurrency} rows'
     mixed = [r for r in rows if r['wave'] == 'mixed']
     assert any(r['vision'] for r in mixed), 'Mixed wave needs vision'
-    assert any(r['useAdapter'] for r in mixed) == bool(cfg.spec['adapter_alias']), 'Adapter rows match profile'
     near = [r for r in rows if r['wave'] == 'nearcontext']
     assert all(r['target_input_tokens'] + r['max_tokens'] + SAFETY_TOKENS == cfg.context for r in near), 'Near-context size'
 
@@ -219,7 +200,7 @@ class Gateway:
 
     def connect(self, payload=None, principal=None, path='/v1/chat/completions', deadline=None):
         conn = http.client.HTTPSConnection(self.cfg.host, timeout=8, context=ssl.create_default_context())
-        h = {'Authorization': 'Bearer ' + self.token, 'User-Agent': f'{self.cfg.profile}-acceptance/1'}
+        h = {'Authorization': 'Bearer ' + self.token, 'User-Agent': f'{RESULT_PREFIX}-acceptance/1'}
         if payload is not None:
             h.update({'Content-Type': 'application/json', 'X-Chat-User-ID': principal, 'X-Chat-Diagnostics': '1'})
         body = json.dumps(payload, ensure_ascii=False).encode() if payload is not None else None
@@ -262,21 +243,13 @@ class Gateway:
         raise AssertionError('Bounded admission recovery')
 
 
-def adapter_choice(cfg, use_adapter):
-    """The useAdapter field, sent only to a profile with an adapter; others answer 400 to it."""
-    return {'useAdapter': use_adapter} if cfg.spec['adapter_alias'] else {}
-
-
-# The vision row asks only about the image. Appending this question after the arithmetic
-# prompt ("ignore the earlier instruction") tested instruction overriding, which the 4-bit
-# model does less reliably than BF16; the wave is meant to test vision.
 VISION_QUESTION = 'What solid color is the attached image? Reply with only the color name.'
 
 
 def payload(cfg, row):
     content = VISION_QUESTION if row['vision'] else row['content']
     value = {'messages': [{'role': 'user', 'content': content}], 'max_tokens': row['max_tokens'],
-             'temperature': 0, 'stream': True, **adapter_choice(cfg, row['useAdapter']),
+             'temperature': 0, 'stream': True,
              'settings': {'outputTokens': row['max_tokens'], 'contextTokens': cfg.context,
                           'safetyTokens': SAFETY_TOKENS, 'timeoutSeconds': MAX_WALL, 'reuseCachedPrefixes': False}}
     if row['vision']:
@@ -342,7 +315,7 @@ def queued_cancel(cfg, gw, principal):
     conn = None
     try:
         conn = gw.connect({'messages': [{'role': 'user', 'content': 'What is 2+2? Reply only 4.'}],
-                           'max_tokens': 128, 'temperature': 0, 'stream': True, **adapter_choice(cfg, False),
+                           'max_tokens': 128, 'temperature': 0, 'stream': True,
                            'settings': {'outputTokens': 128, 'timeoutSeconds': 20}}, principal)
         gw.wait_counts(cfg.concurrency, 1, timeout=4)
         gw.abort(conn)
@@ -361,7 +334,7 @@ def active_cancel(cfg, gw):
     conn = None
     try:
         conn = gw.connect({'messages': [{'role': 'user', 'content': 'Count from 1 to 1000, one number per line.'}],
-                           'max_tokens': 2048, 'temperature': 0, 'stream': True, **adapter_choice(cfg, False),
+                           'max_tokens': 2048, 'temperature': 0, 'stream': True,
                            'settings': {'outputTokens': 2048, 'timeoutSeconds': 30}}, str(uuid.uuid4()))
         r = conn.getresponse()
         assert r.status == 200 and r.readline(4096), 'Active stream'
@@ -445,7 +418,7 @@ def run_tool(cfg, gw, bench):
     started = time.monotonic()
     body = {'messages': [{'role': 'user', 'content': 'Search the web: what is the latest stable Python release? '
                                                       'Answer in one sentence and cite the source.'}],
-            'max_tokens': 512, 'temperature': 0, 'stream': True, **adapter_choice(cfg, False),
+            'max_tokens': 512, 'temperature': 0, 'stream': True,
             'webSearch': {'version': 1, 'mode': 'required'},
             'settings': {'outputTokens': 512, 'timeoutSeconds': MAX_WALL}}
     conn = gw.connect(body, str(uuid.uuid4()), deadline=started + MAX_WALL)
@@ -488,7 +461,7 @@ def cmd_all(cfg, waves):
     for name in waves:
         summaries.append(run_tool(cfg, gw, bench) if name == 'tool' else run_wave(cfg, gw, bench, name, baseline))
     passed = all(s['passed'] for s in summaries)
-    save(cfg, 'acceptance.json', {'profile': cfg.profile, 'pod': cfg.pod, 'concurrency': cfg.concurrency,
+    save(cfg, 'acceptance.json', {'model': ALIAS, 'pod': cfg.pod, 'concurrency': cfg.concurrency,
                                   'context': cfg.context, 'passed': passed, 'time': time.time(), 'waves': summaries})
     print(json.dumps({'passed': passed, 'run_dir': str(cfg.run_dir)}))
     return passed
@@ -496,23 +469,22 @@ def cmd_all(cfg, waves):
 
 def parse(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--profile', choices=sorted(PROFILES), required=True)
     p.add_argument('--pod', required=True, help='RunPod Pod ID')
     p.add_argument('--concurrency', type=int, required=True, help='Engine MAX_NUM_SEQS and gateway active limit')
     p.add_argument('--waiting', type=int, help='Gateway waiting limit (default 3 x concurrency)')
     p.add_argument('--context', type=int, default=40960)
-    p.add_argument('--token-file', type=Path, help='Default .secrets/<profile>-chat-token')
-    p.add_argument('--model-path', help='Tokenizer path on the Pod (default per profile)')
+    p.add_argument('--token-file', type=Path, help=f'Default .secrets/{RESULT_PREFIX}-chat-token')
+    p.add_argument('--model-path', help=f'Tokenizer path on the Pod (default {MODEL_PATH})')
     p.add_argument('--run-dir', type=Path)
     p.add_argument('command', choices=['prepare', 'status', 'all', *WAVES, 'tool'])
     a = p.parse_args(argv)
     if a.concurrency < 1:
         p.error('--concurrency must be at least 1')
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-    return Config(profile=a.profile, pod=a.pod, concurrency=a.concurrency, waiting=a.waiting or 3 * a.concurrency,
-                  context=a.context, token_file=a.token_file or REPO / '.secrets' / f'{a.profile}-chat-token',
-                  run_dir=a.run_dir or REPO / 'acceptance-results' / f'{a.profile}-{stamp}',
-                  model_path=a.model_path or PROFILES[a.profile]['model_path']), a.command
+    return Config(pod=a.pod, concurrency=a.concurrency, waiting=a.waiting or 3 * a.concurrency,
+                  context=a.context, token_file=a.token_file or REPO / '.secrets' / f'{RESULT_PREFIX}-chat-token',
+                  run_dir=a.run_dir or REPO / 'acceptance-results' / f'{RESULT_PREFIX}-{stamp}',
+                  model_path=a.model_path or MODEL_PATH), a.command
 
 
 def main(argv=None):

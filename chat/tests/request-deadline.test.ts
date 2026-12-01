@@ -6,18 +6,18 @@ import { GET } from "../src/app/api/status/route";
 import { DEFAULT_SETTINGS, SETTINGS_MAX } from "../src/lib/chat-settings";
 import { adminIds, authResponse, cookieHeader, issueSession } from "./auth-fixture";
 
-const health = { ready: true, model: "qwen-bf16", settingsVersion: 1, accountQuotaVersion: 1, accountQuotasEnforced: true,
-  adapterToggleVersion: 1, adapterToggleAvailable: true, limits: SETTINGS_MAX,
-  webSearchVersion: 1, webSearchAvailable: true, webSearch: { models: [{ model: "bf16", useAdapter: false, available: true }] } };
+const health = { ready: true, model: "qwen-4bit", settingsVersion: 1, accountQuotaVersion: 1, accountQuotasEnforced: true,
+  limits: SETTINGS_MAX,
+  webSearchVersion: 1, webSearchAvailable: true, webSearch: { models: [{ model: "qwen-4bit", available: true }] } };
 function request(timeoutSeconds = 2400, signal?: AbortSignal, body?: ReadableStream<Uint8Array>, webSearch = false) {
   const headers = { Cookie: cookieHeader(issueSession(adminIds[0])), Origin: "https://chat.example", "Content-Type": "application/json" };
   const init: RequestInit & { duplex?: "half" } = { method: "POST", headers, signal,
-    body: body ?? JSON.stringify({ model: "bf16", messages: [{ role: "user", content: "hello" }], useAdapter: false,
+    body: body ?? JSON.stringify({ messages: [{ role: "user", content: "hello" }],
       settings: { ...DEFAULT_SETTINGS, timeoutSeconds }, ...(webSearch ? { webSearch: { version: 1, mode: "required" } } : {}) }),
     ...(body ? { duplex: "half" } : {}) };
   return new Request("https://chat.example/api/chat", init);
 }
-function configure() { Object.assign(process.env, { NODE_ENV: "production", VERCEL: "1", RUNPOD_BF16_CHAT_URL: "https://gateway.example", RUNPOD_BF16_CHAT_TOKEN: "x".repeat(48) }); }
+function configure() { Object.assign(process.env, { NODE_ENV: "production", VERCEL: "1", RUNPOD_4BIT_CHAT_URL: "https://gateway.example", RUNPOD_4BIT_CHAT_TOKEN: "x".repeat(48) }); }
 async function observed(predicate: () => boolean) { for (let i = 0; i < 40 && !predicate(); i++) await new Promise<void>(resolve => setImmediate(resolve)); assert.ok(predicate()); }
 
 test("route-entry budget contracts, preserves local custom limits and rejects an expired budget", t => {
@@ -38,13 +38,13 @@ test("hosted status and forwarding agree on the cap, counting auth and readiness
     globalThis.fetch = async (input, init) => {
       const auth = authResponse(input, init, { userId: adminIds[0] });
       if (auth) { now += 1000; return auth; }
-      if (String(input).endsWith("/health")) { now += 1000; return Response.json({ ...health, webSearch: { models: [{ useAdapter: false, available: webAvailable }] } }); }
+      if (String(input).endsWith("/health")) { now += 1000; return Response.json({ ...health, webSearch: { models: [{ model: "qwen-4bit", available: webAvailable }] } }); }
       forwarded = JSON.parse(String(init?.body)).settings.timeoutSeconds;
-      return new Response(webAvailable ? 'event: web-complete\ndata: {"version":1,"runId":"direct","sequence":1,"outcome":"completed"}\n\ndata: [DONE]\n\n' : "data: [DONE]\n\n", { headers: { "X-Chat-Adapter-Enabled": "false", ...(webAvailable ? { "X-Chat-Web-Search": "1" } : {}) } });
+      return new Response(webAvailable ? 'event: web-complete\ndata: {"version":1,"runId":"direct","sequence":1,"outcome":"completed"}\n\ndata: [DONE]\n\n' : "data: [DONE]\n\n", { headers: { ...(webAvailable ? { "X-Chat-Web-Search": "1" } : {}) } });
     };
     const response = await POST(request()); assert.equal(response.status, 200); await response.text();
     assert.equal(forwarded, 237);
-    const status = await GET(new Request("https://chat.example/api/status?model=bf16", { headers: request().headers }));
+    const status = await GET(new Request("https://chat.example/api/status", { headers: request().headers }));
     assert.equal((await status.json()).limits.timeoutSeconds, 240);
     now = 0; const shorter = await POST(request(5)); assert.equal(shorter.status, 200); await shorter.text(); assert.equal(forwarded, 2);
     delete process.env.VERCEL; webAvailable = false; now = 0; const local = await POST(request(900)); assert.equal(local.status, 200); await local.text(); assert.equal(forwarded, 897);
@@ -87,7 +87,7 @@ test("client cancellation reaches readiness, and stream deadline cancels the ups
       const auth = authResponse(input, init, { userId: adminIds[0] }); if (auth) return auth;
       if (String(input).endsWith("/health")) return Response.json(health);
       upstreamSignal = init?.signal ?? undefined;
-      return new Response(new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } }), { headers: { "X-Chat-Adapter-Enabled": "false", "X-Chat-Web-Search": "1" } });
+      return new Response(new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } }), { headers: { "X-Chat-Web-Search": "1" } });
     };
     const response = await POST(request()); const reading = response.text();
     t.mock.timers.tick(HOSTED_CHAT_TIMEOUT_MS); await assert.rejects(reading);
@@ -106,7 +106,7 @@ test("web search retains its route-entry cap outside hosting and cancels on read
       if (String(input).endsWith("/health")) { now += 1000; return Response.json(health); }
       forwarded = JSON.parse(String(init?.body)).settings.timeoutSeconds;
       init?.signal?.addEventListener("abort", () => { cancelled = true; });
-      return new Response(new ReadableStream<Uint8Array>(), { headers: { "X-Chat-Adapter-Enabled": "false", "X-Chat-Web-Search": "1" } });
+      return new Response(new ReadableStream<Uint8Array>(), { headers: { "X-Chat-Web-Search": "1" } });
     };
     const response = await POST(request(900, undefined, undefined, true)); assert.equal(response.status, 200); assert.equal(forwarded, 237);
     await response.body!.cancel(); assert.equal(cancelled, true);
@@ -123,7 +123,7 @@ test("one-second requests reach upstream but a fractional remainder never resets
       const auth = authResponse(input, init, { userId: adminIds[0] }); if (auth) { now += 100; return auth; }
       if (String(input).endsWith("/health")) { now += 100; return Response.json(health); }
       forwarded = JSON.parse(String(init?.body)).settings.timeoutSeconds; upstreamSignal = init?.signal ?? undefined;
-      return new Response(new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } }), { headers: { "X-Chat-Adapter-Enabled": "false", "X-Chat-Web-Search": "1" } });
+      return new Response(new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } }), { headers: { "X-Chat-Web-Search": "1" } });
     };
     const response = await POST(request(1)); assert.equal(response.status, 200); assert.equal(forwarded, 1); assert.equal(now, 300);
     const reading = response.text(); t.mock.timers.tick(699); assert.equal(upstreamSignal!.aborted, false);

@@ -119,8 +119,6 @@ def run_request(base, token, timeout, payload, user, label, barrier):
                 raise BenchmarkError('Expected an SSE response')
             if 'image' in payload and response.headers.get('X-Chat-Image-Accepted') != 'true':
                 raise BenchmarkError('Gateway did not confirm image receipt')
-            if payload.get('useAdapter') is False and response.headers.get('X-Chat-Adapter-Enabled') != 'false':
-                raise BenchmarkError('Gateway did not confirm the base model')
             diagnostic = json.loads(response.headers.get('X-Chat-Diagnostics', '{}'))
             result.update(stream_metrics(response, started))
             result['diagnostics'] = {key: diagnostic.get(key) for key in DIAGNOSTIC_KEYS}
@@ -165,10 +163,10 @@ def image_data(path, health):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--url', default=os.environ.get('RUNPOD_BF16_CHAT_URL'))
+    parser.add_argument('--url', default=os.environ.get('RUNPOD_4BIT_CHAT_URL'))
     parser.add_argument('--image', type=Path, required=True, help='Existing representative image within gateway limits')
     parser.add_argument('--output', type=Path, required=True, help='New JSON report path (will not overwrite)')
-    parser.add_argument('--expected-model', default='qwen-bf16')
+    parser.add_argument('--expected-model', default='qwen-4bit')
     parser.add_argument('--user-a', default='00000000-0000-4000-8000-000000000101')
     parser.add_argument('--user-b', default='00000000-0000-4000-8000-000000000102')
     parser.add_argument('--max-tokens', type=int, default=256)
@@ -178,9 +176,9 @@ def main():
     parser.add_argument('--cache-mode', choices=('isolated', 'reuse'), default='isolated')
     parser.add_argument('--skip-warmup', action='store_true')
     args = parser.parse_args()
-    token = os.environ.get('RUNPOD_BF16_CHAT_TOKEN')
+    token = os.environ.get('RUNPOD_4BIT_CHAT_TOKEN')
     if not token or not args.url:
-        parser.error('Set RUNPOD_BF16_CHAT_TOKEN and RUNPOD_BF16_CHAT_URL (or --url)')
+        parser.error('Set RUNPOD_4BIT_CHAT_TOKEN and RUNPOD_4BIT_CHAT_URL (or --url)')
     parts = urlsplit(args.url)
     if (parts.scheme not in ('http', 'https') or not parts.hostname or parts.username or parts.password
             or parts.query or parts.fragment or parts.path not in ('', '/')
@@ -218,8 +216,6 @@ def main():
                'temperature': 0, 'stream': True,
                'settings': {'outputTokens': args.max_tokens, 'reuseCachedPrefixes': args.cache_mode == 'reuse',
                             'contextTokens': health['limits']['contextTokens']}}
-    if health.get('adapterToggleAvailable'):
-        payload['useAdapter'] = False  # Same base weights for every scenario, including text.
     image_payload = {**payload, 'image': image}
     report = {'version': 1, 'created_at_utc': datetime.now(timezone.utc).isoformat(),
               'model': health['model'], 'max_tokens': args.max_tokens, 'cache_mode': args.cache_mode,

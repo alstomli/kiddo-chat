@@ -1,8 +1,8 @@
-"""Pin and stage a profile's checkpoint without locks on the global volume.
+"""Pin and stage the 4-bit base checkpoint without locks on the global volume.
 
-The shared logic (pinned revision, extension filter, scratch download, checksum copy to
-the volume, resumable manifest, traversal guard) is the same for every profile; each
-Profile supplies its model, folders and checkpoint validation.
+The staging logic (pinned revision, extension filter, scratch download, checksum copy to
+the volume, resumable manifest, traversal guard) takes its model, folders and checkpoint
+validation from a Profile; FOUR_BIT_BASE is the only one staged.
 """
 from dataclasses import dataclass
 import hashlib
@@ -20,14 +20,13 @@ DEFAULT_EXTENSIONS = ('.safetensors', '.json', '.txt', '.jinja', '.model', '.tik
 @dataclass(frozen=True)
 class Profile:
     model_id: str
-    revision: str | None  # None pins the current main commit on the first run.
+    revision: str
     root_env: str  # Environment variable that overrides default_root.
     default_root: Path
     staging: Path  # Scratch download folder on the container disk.
     label: str  # Glossary name of the checkpoint, used in errors.
     validate: Callable[[Path], dict]  # Returns extra manifest fields; raises to refuse.
     extensions: tuple = DEFAULT_EXTENSIONS
-    require_revision: bool = False  # Refuse to stage without a reviewed pin.
 
 
 def safetensors_headers(model_dir):
@@ -49,16 +48,6 @@ def tensor_dtypes(model_dir):
     return dtype_counts
 
 
-def validate_bf16(model_dir):
-    model_config = json.loads((model_dir / 'config.json').read_text())
-    if model_config.get('quantization_config'):
-        raise ValueError('The checkpoint declares quantization')
-    dtype_counts = tensor_dtypes(model_dir)
-    if not dtype_counts.get('BF16'):
-        raise ValueError('BF16 tensors were not found')
-    return {'tensor_dtypes': dtype_counts}
-
-
 def validate_w4a16(model_dir):
     """Accept only compressed-tensors 4-bit integer weights with 16-bit activations."""
     quantization = json.loads((model_dir / 'config.json').read_text()).get('quantization_config') or {}
@@ -76,30 +65,14 @@ def validate_w4a16(model_dir):
     return {'quantization': 'compressed-tensors W4A16', 'tensor_dtypes': tensor_dtypes(model_dir)}
 
 
-PROFILES = {
-    'bf16': Profile(model_id='Qwen/Qwen3.8-27B', revision=None,
-                    root_env='BF16_ROOT', default_root=Path('/workspace/qwen-bf16'),
-                    staging=Path('/opt/qwen-bf16/download'), label='BF16 base',
-                    validate=validate_bf16),
-    # Reviewed on 2026-11-19 and loaded by the fit test (alstomli/llm-inference-server#50).
-    '4bit': Profile(model_id='RedHatAI/Qwen3.8-27B-INT4',
-                    revision='71dface38d4cbfa34121f1d446d4a0fa1025f13c',
-                    root_env='QWEN_4BIT_ROOT', default_root=Path('/workspace/qwen-4bit'),
-                    staging=Path('/opt/qwen-4bit/download'), label='4-bit base',
-                    validate=validate_w4a16, require_revision=True),
-}
+FOUR_BIT_BASE = Profile(model_id='RedHatAI/Qwen3.8-27B-INT4',
+                        revision='71dface38d4cbfa34121f1d446d4a0fa1025f13c',
+                        root_env='QWEN_4BIT_ROOT', default_root=Path('/workspace/qwen-4bit'),
+                        staging=Path('/opt/qwen-4bit/download'), label='4-bit base',
+                        validate=validate_w4a16)
 
-
-def select_profile(environ):
-    name = environ.get('MODEL_PROFILE', 'bf16')
-    if name not in PROFILES:
-        raise ValueError(f'Unknown model profile: {name}')
-    return PROFILES[name]
-
-
-# Optional overrides of the selected profile's folders, used by offline tests.
-ROOT = None
-STAGING = None
+ROOT_OVERRIDE = None
+STAGING_OVERRIDE = None
 
 
 def write_manifest(manifest, state):
@@ -110,29 +83,19 @@ def write_manifest(manifest, state):
 
 def stage(profile, root, staging):
     model, manifest = root / 'model', root / 'model-manifest.json'
-    # The volume's config.json names the model the operator meant for this volume. A profile
-    # pinned to a reviewed revision already fixes its model, so a fresh volume needs no file;
-    # one that is present must still agree.
     config_file = root / 'config.json'
-    if config_file.exists():
-        config = json.loads(config_file.read_text())
-    elif profile.revision:
-        config = {'model_id': profile.model_id}
-    else:
-        raise ValueError(f'{config_file} naming the {profile.label} checkpoint is required')
+    config = json.loads(config_file.read_text()) if config_file.exists() else {'model_id': profile.model_id}
     if config['model_id'] != profile.model_id:
         raise ValueError(f'This deployment requires the {profile.label} checkpoint')
-    if profile.require_revision and not profile.revision:
+    if not profile.revision:
         raise ValueError(f'The {profile.label} must be staged at a pinned revision')
     state = json.loads(manifest.read_text()) if manifest.exists() else {}
     if state and state.get('model_id') != profile.model_id:
         raise ValueError('Existing manifest belongs to another model')
-    if state and profile.revision and state.get('revision') != profile.revision:
+    if state and state.get('revision') != profile.revision:
         raise ValueError('Existing manifest pins another revision')
-    info = HfApi().model_info(profile.model_id,
-                            revision=profile.revision or state.get('revision', 'main'),
-                            files_metadata=True)
-    if profile.revision and info.sha != profile.revision:
+    info = HfApi().model_info(profile.model_id, revision=profile.revision, files_metadata=True)
+    if info.sha != profile.revision:
         raise ValueError(f'The Hub returned {info.sha}, not the pinned revision {profile.revision}')
     state = state or {'model_id': profile.model_id, 'revision': info.sha,
                       'files': {}, 'complete': False}
@@ -182,9 +145,9 @@ def stage(profile, root, staging):
 
 
 def main():
-    profile = select_profile(os.environ)
-    root = ROOT or Path(os.environ.get(profile.root_env, profile.default_root))
-    stage(profile, root, STAGING or profile.staging)
+    profile = FOUR_BIT_BASE
+    root = ROOT_OVERRIDE or Path(os.environ.get(profile.root_env, profile.default_root))
+    stage(profile, root, STAGING_OVERRIDE or profile.staging)
 
 
 if __name__ == '__main__':

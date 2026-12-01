@@ -18,7 +18,7 @@ Default labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-huma
 
 ### Pod migration
 
-Moving a profile to another Pod, or finding where a Pod ID is configured: follow `inference/docs/POD-MIGRATION.md`. Three of its settings live in hosted services, outside the repository.
+Moving the Pod, or finding where a Pod ID is configured: follow `inference/docs/POD-MIGRATION.md`. Three of its settings live in hosted services, outside the repository.
 
 ### Hosting
 

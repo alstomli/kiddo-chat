@@ -1,7 +1,7 @@
 """Runs ON THE POD through RunPod exec. Tokenizer only, no inference.
 
 The caller prepends `PARAMS = {...}` (see acceptance.py `build_prompt_code`) with:
-model_path, concurrency, context, safety, adapter, seed.
+model_path, concurrency, context, safety, seed.
 Prints a base64 zlib JSON list of corpus rows sized to exact token counts.
 """
 import base64, hashlib, json, random, zlib
@@ -53,15 +53,10 @@ def build(target, seed, lines):
     return body, actual
 
 
-def mixed_kind(i, n, adapter):
-    """Mixed wave split: base first, then adapter (only when the profile has one), vision last."""
+def mixed_kind(i, n):
+    """Mixed wave split: base text first, vision last."""
     vision = max(1, n // 4)
-    adapters = max(1, n // 4) if adapter and n >= 3 else 0
-    if i >= n - vision:
-        return 'vision'
-    if i >= n - vision - adapters:
-        return 'adapter'
-    return 'base'
+    return 'vision' if i >= n - vision else 'base'
 
 
 n = P['concurrency']
@@ -71,8 +66,8 @@ for wave, target, output, lines in [('short', 512, 128, 40), ('medium', 2048, 25
                                     ('mixed', 512, 128, 40), ('nearcontext', near, 128, 1)]:
     for i in range(n):
         body, actual = build(target, P['seed'] + 1000 * len(rows) + i, lines)
-        kind = mixed_kind(i, n, P['adapter']) if wave == 'mixed' else 'base'
+        kind = mixed_kind(i, n) if wave == 'mixed' else 'base'
         rows.append({'wave': wave, 'id': i, 'target_input_tokens': actual, 'max_tokens': output,
-                     'expected_lines': lines, 'useAdapter': kind == 'adapter', 'vision': kind == 'vision',
+                     'expected_lines': lines, 'vision': kind == 'vision',
                      'content': body, 'sha256': hashlib.sha256(body.encode()).hexdigest()})
 print(base64.b64encode(zlib.compress(json.dumps(rows, ensure_ascii=False).encode())).decode())

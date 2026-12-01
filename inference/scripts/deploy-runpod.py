@@ -10,7 +10,6 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -22,27 +21,18 @@ CONCURRENCIES = tuple(str(n) for n in range(2, 9))
 RUNPOD_MANAGED = frozenset({'PUBLIC_KEY'})
 # Settings that belong to one Pod: a copy keeps the target's own.
 POD_OWNED = RUNPOD_MANAGED | {'JUPYTER_PASSWORD'}
+ROLLBACK_PROFILE = ('MODEL_PROFILE', '4bit')
 SETTING = re.compile(r'[A-Z][A-Z0-9_]*\Z')
 # Runpod REST API v2; v1 (rest.runpod.io) was retired in November 2026.
 API_BASE = 'https://api.runpod.io/v2'
 
 
-class Profile(NamedTuple):
-    settings: str  # prefix of the per-profile Pod ID, chat URL and chat token settings
-    alias: str  # the gateway's model: base-plus-adapter on bf16, the base on 4bit
-    base_alias: str | None  # the separate base alias; None when the profile has no adapter
-    label: str
-
-    @property
-    def web_aliases(self):
-        """Web-search enable action -> the alias it verifies; one web-search model per alias."""
-        if self.base_alias is None:
-            return {'enable-base': self.alias}
-        return {'enable-base': self.base_alias, 'enable-adapter': self.alias}
-
-
-PROFILES = {'bf16': Profile('RUNPOD_BF16', 'qwen-bf16', 'qwen-bf16-base', 'BF16'),
-            '4bit': Profile('RUNPOD_4BIT', 'qwen-4bit', None, '4-bit')}
+SETTINGS_PREFIX = 'RUNPOD_4BIT'
+CHAT_TOKEN = SETTINGS_PREFIX + '_CHAT_TOKEN'
+CHAT_URL = SETTINGS_PREFIX + '_CHAT_URL'
+ALIAS = 'qwen-4bit'
+LABEL = '4-bit'
+WEB_ACTIONS = ('keep', 'stage', 'enable-base', 'disable')
 
 
 def api(method, path, body=None):
@@ -85,7 +75,7 @@ def check_transition(base, timeout=180):
     raise RuntimeError('Did not observe service interruption; cannot verify new container is serving')
 
 
-def deploy_image(path, image, base, env=None, concurrency=None, profile='bf16'):
+def deploy_image(path, image, base, env=None, concurrency=None):
     # Runpod's update operation resets the Pod; do not separately restart it.
     update = {'image': image}
     if env is not None:
@@ -112,33 +102,26 @@ def deploy_image(path, image, base, env=None, concurrency=None, profile='bf16'):
         raise RuntimeError(f'Runpod did not report the requested {image_note}settings differ: '
                            + (', '.join(differing) or 'none'))
     wait = 3600
-    checker = [sys.executable, str(SCRIPT), '--wait', str(wait), '--profile', profile,
-               '--expected-model', PROFILES[profile].alias, '--read-timeout', '180']
+    checker = [sys.executable, str(SCRIPT), '--wait', str(wait),
+               '--expected-model', ALIAS, '--read-timeout', '180']
     if concurrency is not None:
         checker += ['--expected-concurrency', str(concurrency)]
     subprocess.run(checker, check=True, timeout=wait + 900)
 
 
-def deployment_target(env, profile='bf16'):
-    if profile not in PROFILES:
-        raise ValueError('The deployment profile must be bf16 or 4bit')
-    settings = PROFILES[profile].settings
-    pod = env.get(settings + '_POD_ID', '')
-    token = env.get(settings + '_CHAT_TOKEN', '')
+def deployment_target(env):
+    pod = env.get(SETTINGS_PREFIX + '_POD_ID', '')
+    token = env.get(CHAT_TOKEN, '')
     if not pod or not token:
-        raise ValueError(f'Configure {settings}_POD_ID and {settings}_CHAT_TOKEN for this environment')
-    if env.get('RUNPOD_BF16_POD_ID') == env.get('RUNPOD_4BIT_POD_ID'):
-        raise ValueError('The BF16 and 4-bit profiles must use different Pods')
+        raise ValueError(f'Configure {SETTINGS_PREFIX}_POD_ID and {CHAT_TOKEN} for this environment')
     return pod, token
 
 
-def web_environment(current, action, verified_alias, key, profile='bf16'):
+def web_environment(current, action, verified_alias, key):
     """Only these named operations may change the server-owned web settings."""
     target = dict(current)
-    expected = PROFILES[profile]
-    base_names = (expected.base_alias,) if expected.base_alias else (None, expected.alias)
-    if current.get('MODEL_PROFILE') != profile or current.get('SERVED_MODEL_NAME') != expected.alias or current.get('VLLM_BASE_MODEL_NAME') not in base_names:
-        raise ValueError(f'Web configuration requires the existing {expected.label} aliases')
+    if current.get('SERVED_MODEL_NAME', ALIAS) != ALIAS:
+        raise ValueError(f'Web configuration requires the {ALIAS} alias')
     if current.get('CHAT_GATEWAY_IMPLEMENTATION', 'go') != 'go':
         raise ValueError('Web configuration requires the Go gateway')
     if action == 'disable':
@@ -151,27 +134,25 @@ def web_environment(current, action, verified_alias, key, profile='bf16'):
         if verified_alias:
             raise ValueError('Parser staging must not assert a verified alias')
         target.update(CHAT_WEB_SEARCH_ENABLED='false', CHAT_WEB_SEARCH_MODEL_VERIFIED='false', CHAT_WEB_SEARCH_VERIFIED_MODEL='')
-    elif action in ('enable-base', 'enable-adapter'):
-        alias = expected.web_aliases.get(action)
-        if alias is None or verified_alias != alias:
+    elif action == 'enable-base':
+        if verified_alias != ALIAS:
             raise ValueError('Enable requires the exact independently verified alias')
         if current.get('CHAT_WEB_SEARCH_TOOL_PARSER') != 'qwen3_xml' or not current.get('TAVILY_API_KEY'):
             raise ValueError('Stage the private parser and provider key before enabling web search')
-        target.update(CHAT_WEB_SEARCH_ENABLED='true', CHAT_WEB_SEARCH_MODEL_VERIFIED='true', CHAT_WEB_SEARCH_VERIFIED_MODEL=alias)
+        target.update(CHAT_WEB_SEARCH_ENABLED='true', CHAT_WEB_SEARCH_MODEL_VERIFIED='true', CHAT_WEB_SEARCH_VERIFIED_MODEL=ALIAS)
     else:
         raise ValueError('Invalid web configuration action')
     return target
 
 
-def check_web_capability(base, action, environment, profile='bf16'):
-    expected = PROFILES[profile]
-    request = Request(base + '/health', headers={'Authorization': 'Bearer ' + os.environ[expected.settings + '_CHAT_TOKEN'], 'User-Agent': 'qwen-web-deployment-check/1.0'})
+def check_web_capability(base, action, environment):
+    request = Request(base + '/health', headers={'Authorization': 'Bearer ' + os.environ[CHAT_TOKEN], 'User-Agent': 'qwen-web-deployment-check/1.0'})
     with urlopen(request, timeout=15) as response:
         health = json.load(response)
     web = health.get('webSearch', {})
     models = web.get('models', [])
-    if health.get('webSearchVersion') != 1 or len(models) != len(expected.web_aliases):
-        raise RuntimeError('Versioned web profile capability unavailable')
+    if health.get('webSearchVersion') != 1 or len(models) != 1:
+        raise RuntimeError('Versioned single-model web capability unavailable')
     if action in ('stage', 'disable'):
         if web.get('reason') != 'disabled' or any(model.get('available') for model in models):
             raise RuntimeError('Staged or disabled gateway advertised web search readiness')
@@ -184,24 +165,22 @@ def check_web_capability(base, action, environment, profile='bf16'):
 
 
 def main():
-    profile = os.environ.get('DEPLOY_MODEL_PROFILE', 'bf16')
-    pod, chat_token = deployment_target(os.environ, profile)
+    pod, chat_token = deployment_target(os.environ)
     image = os.environ['DEPLOY_IMAGE']
     web_action = os.environ.get('DEPLOY_WEB_SEARCH_ACTION', 'keep')
     verified_alias = os.environ.get('DEPLOY_WEB_SEARCH_VERIFIED_ALIAS', '')
-    if web_action not in ('keep', 'stage', 'enable-base', 'enable-adapter', 'disable'):
-        raise ValueError('Invalid web action or target profile')
+    if web_action not in WEB_ACTIONS:
+        raise ValueError('Invalid web action')
     if web_action == 'keep' and verified_alias:
         raise ValueError('Unchanged web settings must not assert a verified alias')
-    if web_action.startswith('enable-') and PROFILES[profile].web_aliases.get(web_action) != verified_alias:
-        raise ValueError(f'{web_action} on the {profile} profile requires its exact independently verified alias')
-    settings, label = PROFILES[profile].settings, PROFILES[profile].label
-    os.environ[settings + '_CHAT_TOKEN'] = chat_token
+    if web_action == 'enable-base' and verified_alias != ALIAS:
+        raise ValueError(f'enable-base requires the exact independently verified alias {ALIAS}')
+    os.environ[CHAT_TOKEN] = chat_token
     if not POD.fullmatch(pod) or not IMAGE.fullmatch(image):
         raise ValueError('Invalid Pod ID or image digest')
     first = os.environ.get('DEPLOY_FIRST_OFFICIAL_RELEASE', 'false')
     if first not in ('true', 'false'):
-        raise ValueError('Invalid deployment profile or first-release setting')
+        raise ValueError('Invalid first-release setting')
     first_release = first == 'true'
     sequences = os.environ.get('DEPLOY_MAX_NUM_SEQS', '')
     if sequences not in ('',) + CONCURRENCIES:
@@ -209,7 +188,7 @@ def main():
     if not os.environ.get('RUNPOD_API_KEY'):
         raise ValueError('Missing RUNPOD_API_KEY')
     base = f'https://{pod}-8001.proxy.runpod.net'
-    os.environ[settings + '_CHAT_URL'] = base
+    os.environ[CHAT_URL] = base
     path = '/pods/' + pod
     current = api('GET', path)
     previous = current.get('image')
@@ -217,10 +196,8 @@ def main():
         raise RuntimeError('Cannot safely determine the previous image')
     if current.get('status') != 'RUNNING':
         raise RuntimeError('Pod must be running before deployment')
-    if current.get('env', {}).get('MODEL_PROFILE') != profile:
-        raise RuntimeError(f'The {label} Pod must have MODEL_PROFILE={profile}; complete its one-time profile/entrypoint/ports setup first')
     if not first_release and not IMAGE.fullmatch(previous):
-        raise RuntimeError(f'No previous official {label} image; use first official release mode')
+        raise RuntimeError(f'No previous official {LABEL} image; use first official release mode')
     changes_env = bool(sequences or web_action != 'keep')
     previous_env = current.get('env') if changes_env else None
     if changes_env and (not isinstance(previous_env, dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in previous_env.items())):
@@ -232,7 +209,7 @@ def main():
         for key in ('CHAT_MAX_CONCURRENT', 'CHAT_MAX_WAITING'):
             target_env.pop(key, None)
     if web_action != 'keep':
-        target_env = web_environment(target_env, web_action, verified_alias, os.environ.get('TAVILY_API_KEY', ''), profile)
+        target_env = web_environment(target_env, web_action, verified_alias, os.environ.get('TAVILY_API_KEY', ''))
     if image == previous and target_env == previous_env and not first_release:
         raise RuntimeError('Requested image is already configured')
     summary(f'Pod: `{pod}`; previous image: `{previous}`; requested image: `{image}`; commit: `{os.environ.get("GITHUB_SHA", "local")}`')
@@ -241,27 +218,27 @@ def main():
     try:
         if changes_env:
             summary('Applying allowlisted deployment settings; preserving other environment variables. No credential values are recorded.')
-            deploy_image(path, image, base, env=target_env, concurrency=int(sequences) if sequences else None, profile=profile)
+            deploy_image(path, image, base, env=target_env, concurrency=int(sequences) if sequences else None)
         else:
-            deploy_image(path, image, base, profile=profile)
+            deploy_image(path, image, base)
         if web_action != 'keep':
-            check_web_capability(base, web_action, target_env, profile)
-            summary(f'Web configuration action `{web_action}` passed its profile capability checks.')
+            check_web_capability(base, web_action, target_env)
+            summary(f'Web configuration action `{web_action}` passed its capability checks.')
     except Exception as failure:
         if first_release:
-            summary(f'First official {label} deployment failed; no previous official {label} release exists. Diagnose the migration and retry in first-release mode; no automatic legacy rollback was attempted.')
-            raise RuntimeError(f'First official {label} deployment failed') from failure
+            summary(f'First official {LABEL} deployment failed; no previous official {LABEL} release exists. Diagnose the migration and retry in first-release mode; no automatic legacy rollback was attempted.')
+            raise RuntimeError(f'First official {LABEL} deployment failed') from failure
         summary(f'Deployment failed ({type(failure).__name__}); attempting to restore previous image.')
         try:
             if changes_env:
-                deploy_image(path, previous, base, env=previous_env, profile=profile)
+                deploy_image(path, previous, base, env=previous_env)
             else:
-                deploy_image(path, previous, base, profile=profile)
+                deploy_image(path, previous, base)
             summary('Rollback passed the live chat checks.')
         except Exception as rollback:
             summary(f'ROLLBACK FAILED ({type(rollback).__name__}): inspect the Pod immediately. Previous image: `{previous}`')
         raise RuntimeError('Deployment failed; inspect workflow logs and rollback status') from failure
-    summary(f'First official {label} release passed the live chat checks.' if first_release else 'Deployment passed the live chat checks.')
+    summary(f'First official {LABEL} release passed the live chat checks.' if first_release else 'Deployment passed the live chat checks.')
 
 
 def require_pod(pod):
@@ -295,20 +272,19 @@ def sendable(env):
     return {key: value for key, value in env.items() if key not in RUNPOD_MANAGED}
 
 
-def apply_settings(pod, image, env, previous_image, previous_env, profile):
+def apply_settings(pod, image, env, previous_image, previous_env):
     """Apply an image and full settings, run the live chat check, and restore the previous ones on failure."""
-    settings = PROFILES[profile].settings
     base = f'https://{pod}-8001.proxy.runpod.net'
-    os.environ[settings + '_CHAT_URL'] = base
+    os.environ[CHAT_URL] = base
     path = '/pods/' + pod
     sequences = env.get('MAX_NUM_SEQS')
     concurrency = int(sequences) if sequences in CONCURRENCIES else None
     try:
-        deploy_image(path, image, base, env=sendable(env), concurrency=concurrency, profile=profile)
+        deploy_image(path, image, base, env=sendable(env), concurrency=concurrency)
     except Exception as failure:
         summary(f'Update of `{pod}` failed ({type(failure).__name__}); restoring its previous image and settings.')
         try:
-            deploy_image(path, previous_image, base, env=sendable(previous_env), profile=profile)
+            deploy_image(path, previous_image, base, env=sendable(previous_env))
             summary('Restore passed the live chat checks.')
         except Exception as restore:
             summary(f'RESTORE FAILED ({type(restore).__name__}): inspect Pod `{pod}` immediately.')
@@ -316,7 +292,7 @@ def apply_settings(pod, image, env, previous_image, previous_env, profile):
     summary(f'Pod `{pod}` passed the live chat checks.')
 
 
-def set_env(pod, profile, assignments):
+def set_env(pod, assignments):
     """Change named settings on a running Pod and keep every other one."""
     changes = {}
     for assignment in assignments:
@@ -327,23 +303,21 @@ def set_env(pod, profile, assignments):
             raise ValueError(f'{key} is managed by Runpod')
         changes[key] = value
     image, status, env = pod_state(pod)
-    if status != 'RUNNING' or env.get('MODEL_PROFILE') != profile:
-        raise RuntimeError(f'Pod {pod} must be running with MODEL_PROFILE={profile}')
+    if status != 'RUNNING':
+        raise RuntimeError(f'Pod {pod} must be running')
     changed = sorted(key for key, value in changes.items() if env.get(key) != value)
     if not changed:
         summary(f'Pod `{pod}` already has these settings; nothing changed.')
         return
     summary(f'Changing on `{pod}`: {", ".join(changed)}. Other settings and the image are kept; no values are recorded.')
-    apply_settings(pod, image, {**env, **changes}, image, env, profile)
+    apply_settings(pod, image, {**env, **changes}, image, env)
 
 
-def copy_env(source, target, profile):
+def copy_env(source, target):
     """Give a running target Pod the source Pod's image and settings, keeping the target's own settings."""
     if source == target:
         raise ValueError('The source and target Pods must differ')
     image, _, source_env = pod_state(source)
-    if source_env.get('MODEL_PROFILE') != profile:
-        raise RuntimeError(f'Source Pod {source} must have MODEL_PROFILE={profile}')
     if not isinstance(image, str) or not IMAGE.fullmatch(image):
         raise RuntimeError(f'Source Pod {source} does not run an official image')
     target_image, status, target_env = pod_state(target)
@@ -351,9 +325,12 @@ def copy_env(source, target, profile):
         raise RuntimeError(f'Target Pod {target} must be running')
     env = {key: value for key, value in source_env.items() if key not in POD_OWNED}
     env.update({key: value for key, value in target_env.items() if key in POD_OWNED})
+    key, value = ROLLBACK_PROFILE
+    if target_env.get(key) == value:
+        env[key] = value
     summary(f'Copying the image and {len(env)} settings from `{source}` to `{target}`; '
             'the target keeps its own Jupyter password and SSH key. No values are recorded.')
-    apply_settings(target, image, env, target_image, target_env, profile)
+    apply_settings(target, image, env, target_image, target_env)
 
 
 def stop(pod, timeout=300):
@@ -382,11 +359,9 @@ def cli(argv):
     parser = argparse.ArgumentParser(description='Runpod Pod commands. Pod settings values are never printed.')
     commands = parser.add_subparsers(dest='command', required=True)
     command = commands.add_parser('set-env', help='change named settings on a running Pod, then run the live chat check')
-    command.add_argument('--profile', required=True, choices=sorted(PROFILES))
     command.add_argument('pod')
     command.add_argument('settings', nargs='+', metavar='KEY=VALUE')
     command = commands.add_parser('copy-env', help="copy one Pod's image and settings to another running Pod, then run the live chat check")
-    command.add_argument('--profile', required=True, choices=sorted(PROFILES))
     command.add_argument('source')
     command.add_argument('target')
     command = commands.add_parser('stop', help='stop a Pod and wait until it has exited')
@@ -396,9 +371,9 @@ def cli(argv):
         require_pod(pod)
     load_api_key()
     if args.command == 'set-env':
-        set_env(args.pod, args.profile, args.settings)
+        set_env(args.pod, args.settings)
     elif args.command == 'copy-env':
-        copy_env(args.source, args.target, args.profile)
+        copy_env(args.source, args.target)
     else:
         stop(args.pod)
 
