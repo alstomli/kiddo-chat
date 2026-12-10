@@ -84,6 +84,8 @@ type webRun struct {
 	maximum                             int
 	conversation                        []any
 	workDeadline                        time.Time
+	imageOffered                        bool
+	image                               *imagePrompt
 }
 
 func (run *webRun) write(raw []byte) error {
@@ -143,10 +145,16 @@ func (run *webRun) tokenize(payload map[string]any) (int, error) {
 	}
 	return count, nil
 }
+func (run *webRun) tools() []any {
+	if run.imageOffered {
+		return append(webTools(), imageTool())
+	}
+	return webTools()
+}
 func (run *webRun) fit(tools bool) error {
 	payload := map[string]any{"model": run.model, "messages": run.conversation, "add_generation_prompt": true, "chat_template_kwargs": map[string]bool{"enable_thinking": false}}
 	if tools {
-		payload["tools"] = webTools()
+		payload["tools"] = run.tools()
 	}
 	n, e := run.tokenize(payload)
 	if e != nil {
@@ -219,8 +227,15 @@ func parseWebAssistant(raw any) (webAssistant, error) {
 		// vLLM 0.32 named function choice returns a complete structured call
 		// with finish_reason="stop". Both complete finishes are valid; a token
 		// limit or malformed/raw call must never authorize tool execution.
-		if (choice.FinishReason != "tool_calls" && choice.FinishReason != "stop") || call.Type != "function" || len(call.ID) < 1 || len(call.ID) > 128 || len(call.Function.Arguments) > 4096 {
+		argumentLimit := 4096
+		if call.Function.Name == "generate_image" {
+			argumentLimit = maxImageToolArguments
+		}
+		if (choice.FinishReason != "tool_calls" && choice.FinishReason != "stop") || call.Type != "function" || len(call.ID) < 1 || len(call.ID) > 128 || len(call.Function.Arguments) > argumentLimit {
 			return result, errors.New("invalid tool response")
+		}
+		if call.Function.Name == "generate_image" {
+			return result, nil
 		}
 		if _, err := webArguments(call); err != nil {
 			return result, err
@@ -379,10 +394,15 @@ func (run *webRun) tool(call webToolCall) (any, error) {
 
 func (s *chatState) webChat(ctx context.Context, model, mode string, messages []Message, maximum int, temperature any, settings settings) {
 	// Snapshot once per request, including final synthesis after tools finish.
-	requestSystem := webSystem + "\nCurrent UTC date: " + time.Now().UTC().Format("2006-01-02") + "."
+	imageOffered := s.gateway.imageGenerationReady()
+	requestSystem := webSystem
+	if imageOffered {
+		requestSystem += imageInstructions
+	}
+	requestSystem += "\nCurrent UTC date: " + time.Now().UTC().Format("2006-01-02") + "."
 	reserve := min(maximum/2, 2048)
 	remaining := maximum
-	run := webRun{s: s, ctx: ctx, model: model, mode: mode, id: randomHex(16), read: map[string]bool{}, settings: settings, maximum: reserve, sources: []webSource{}}
+	run := webRun{s: s, ctx: ctx, model: model, mode: mode, id: randomHex(16), read: map[string]bool{}, settings: settings, maximum: reserve, sources: []webSource{}, imageOffered: imageOffered}
 	if deadline, ok := ctx.Deadline(); ok {
 		// The overall deadline starts before admission. Keep a quarter of what
 		// remains (up to 30 seconds) for final fitting and synthesis.
@@ -441,7 +461,7 @@ func (s *chatState) webChat(ctx context.Context, model, mode string, messages []
 		if mode == "required" && run.searches == 0 {
 			choice = map[string]any{"type": "function", "function": map[string]string{"name": "search_web"}}
 		}
-		payload := map[string]any{"model": model, "messages": run.conversation, "tools": webTools(), "tool_choice": choice, "parallel_tool_calls": false, "stream": false, "max_tokens": plannerBudget, "temperature": temperature, "chat_template_kwargs": map[string]bool{"enable_thinking": false}}
+		payload := map[string]any{"model": model, "messages": run.conversation, "tools": run.tools(), "tool_choice": choice, "parallel_tool_calls": false, "stream": false, "max_tokens": plannerBudget, "temperature": temperature, "chat_template_kwargs": map[string]bool{"enable_thinking": false}}
 		if cacheSalt != "" {
 			payload["cache_salt"] = cacheSalt
 		}
@@ -496,6 +516,23 @@ func (s *chatState) webChat(ctx context.Context, model, mode string, messages []
 			run.fail("search_required")
 			return
 		}
+		if call := assistant.ToolCalls[0]; call.Function.Name == "generate_image" {
+			if !run.imageOffered {
+				run.fail("invalid_tool_call")
+				return
+			}
+			prompt, err := parseImagePrompt(call.Function.Name, call.Function.Arguments)
+			if err != nil {
+				run.fail("invalid_image_tool_call")
+				return
+			}
+			run.image = &prompt
+			result := map[string]string{"status": "drawing"}
+			encoded, _ := json.Marshal(result)
+			run.conversation = append(run.conversation, assistant, map[string]any{"role": "tool", "tool_call_id": call.ID, "content": string(encoded)})
+			s.traceRecord("tool", map[string]any{"call": map[string]any{"id": call.ID, "type": call.Type, "function": map[string]string{"name": call.Function.Name}}, "result": result})
+			break
+		}
 		result, err := run.tool(assistant.ToolCalls[0])
 		if err != nil {
 			run.fail("invalid_tool_call")
@@ -513,7 +550,7 @@ func (s *chatState) webChat(ctx context.Context, model, mode string, messages []
 		run.fail("search_required")
 		return
 	}
-	if run.searches > 0 && len(run.sources) == 0 {
+	if run.searches > 0 && len(run.sources) == 0 && run.image == nil {
 		run.fail("no_web_evidence")
 		return
 	}
@@ -521,7 +558,11 @@ func (s *chatState) webChat(ctx context.Context, model, mode string, messages []
 	// Qwen's deployed template permits a system message only at index zero.
 	// Keep the assistant/tool transcript intact and add the final directive to
 	// that original system message rather than adding a later system turn.
-	run.conversation[0] = Message{"system", requestSystem + "\n\nTool use is finished. Give the final answer now from available evidence. If search or extraction failed or yielded no results, explicitly state that limitation. Cite only the current sourceIds using [S1]."}
+	finalDirective := "\n\nTool use is finished. Give the final answer now from available evidence. If search or extraction failed or yielded no results, explicitly state that limitation. Cite only the current sourceIds using [S1]."
+	if run.image != nil {
+		finalDirective = "\n\nTool use is finished. The picture is being drawn from your image prompt. Reply now with one short sentence telling the person what you are drawing. Do not repeat the image prompt or mention tools."
+	}
+	run.conversation[0] = Message{"system", requestSystem + finalDirective}
 	if err := run.fit(false); err != nil {
 		run.fail("context_limit")
 		return
@@ -583,6 +624,9 @@ func (run *webRun) streamFinal(body io.Reader) {
 				}
 				run.s.traceEnd(true, "")
 				if run.event("web-complete", map[string]any{"outcome": "completed"}) != nil {
+					return
+				}
+				if run.image != nil && run.write(run.image.event()) != nil {
 					return
 				}
 				_ = run.write(frame)
