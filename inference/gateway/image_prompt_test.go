@@ -370,3 +370,12 @@ func TestImagePromptsStayOutOfWebSearchDiagnostics(t *testing.T) {
 		t.Fatalf("the image prompt leaked into diagnostics: %s", outside)
 	}
 }
+
+func TestContentSharingAFrameWithTheToolCallIsKeptWithoutTheCall(t *testing.T) {
+	stream := strings.Replace(toolCallStream("", `{"prompt":"a red kite","shape":"square"}`),
+		`"delta":{"tool_calls":[{"index":0,"id"`, `"delta":{"content":"Drawing a kite.","tool_calls":[{"index":0,"id"`, 1)
+	response, text := chatThrough(t, imagePromptConfig(), &imageUpstream{stream: stream}, testRequest)
+	if response.StatusCode != 200 || !strings.Contains(text, `"content":"Drawing a kite."`) || strings.Contains(text, "tool_calls") || len(imagePromptEvents(t, text)) != 1 {
+		t.Fatalf("%d %s", response.StatusCode, text)
+	}
+}
