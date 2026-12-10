@@ -10,7 +10,7 @@ export PATH="$CUDA_HOME/bin:$PATH"
 [[ -x "$CUDA_HOME/bin/nvcc" ]] && command -v ninja >/dev/null || {
   echo 'The 4-bit model needs nvcc under CUDA_HOME and ninja on PATH to build FlashInfer kernels.' >&2; exit 1;
 }
-export MAX_MODEL_LEN="${MAX_MODEL_LEN:-40960}"
+export MAX_MODEL_LEN="${MAX_MODEL_LEN:-102400}"
 export MAX_NUM_SEQS="${MAX_NUM_SEQS-2}"
 [[ "$MAX_NUM_SEQS" =~ ^[2-8]$ ]] || { echo 'MAX_NUM_SEQS must be an integer from 2 through 8.' >&2; exit 1; }
 mountpoint -q /workspace || { echo '/workspace must be the attached persistent volume.' >&2; exit 1; }
@@ -34,7 +34,7 @@ fi
 args=(serve "$MODEL_ID"
   --served-model-name "$SERVED_MODEL_NAME"
   --host "$host" --port "${VLLM_PORT:-8000}"
-  --max-model-len "${MAX_MODEL_LEN:-40960}"
+  --max-model-len "${MAX_MODEL_LEN:-102400}"
   --max-num-seqs "$MAX_NUM_SEQS"
   --gpu-memory-utilization "${GPU_MEMORY_UTILIZATION:-0.90}"
   --enable-prefix-caching
