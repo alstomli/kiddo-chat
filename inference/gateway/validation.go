@@ -167,39 +167,60 @@ func validateConversation(v any) (map[string]any, []Message, int, any, error) {
 	}
 	return m, messages, maximum, temperature, nil
 }
+func fitOmittedBudgets(ints map[string]int, given map[string]any) {
+	_, outputGiven := given["outputTokens"]
+	_, safetyGiven := given["safetyTokens"]
+	room := ints["contextTokens"] - 1
+	switch {
+	case !outputGiven && !safetyGiven:
+		if ints["outputTokens"]+ints["safetyTokens"] <= room {
+			return
+		}
+		ints["safetyTokens"] = min(ints["safetyTokens"], room-settingsMin["outputTokens"])
+		if ints["outputTokens"]+ints["safetyTokens"] > room {
+			ints["safetyTokens"] = min(ints["safetyTokens"], ints["contextTokens"]/4)
+			ints["outputTokens"] = max(settingsMin["outputTokens"], (ints["contextTokens"]-ints["safetyTokens"])/2)
+		}
+	case !safetyGiven:
+		ints["safetyTokens"] = max(0, min(ints["safetyTokens"], room-ints["outputTokens"]))
+	case !outputGiven:
+		ints["outputTokens"] = min(ints["outputTokens"], room-ints["safetyTokens"])
+	}
+}
 func validateSettings(v any, present bool, context int) (settings, error) {
 	s := settings{ints: make(map[string]int), reuse: true}
 	for k, n := range settingsMax {
 		s.ints[k] = n
 	}
 	bad := errors.New("invalid settings")
-	if !present {
-		s.ints["contextTokens"] = min(context, settingsMax["contextTokens"])
-		s.ints["outputTokens"] = min(settingsMax["outputTokens"], s.ints["contextTokens"]-s.ints["safetyTokens"]-1)
-	} else {
+	given := map[string]any{}
+	if present {
 		m, ok := v.(map[string]any)
 		if !ok {
 			return s, bad
 		}
-		for k, v := range m {
-			if k == "reuseCachedPrefixes" {
-				b, ok := v.(bool)
-				if !ok {
-					return s, bad
-				}
-				s.reuse = b
-				continue
-			}
-			if _, ok := settingsMax[k]; !ok {
-				return s, bad
-			}
-			n, ok := asInt(v)
+		given = m
+	}
+	s.ints["contextTokens"] = min(context, settingsMax["contextTokens"])
+	for k, v := range given {
+		if k == "reuseCachedPrefixes" {
+			b, ok := v.(bool)
 			if !ok {
 				return s, bad
 			}
-			s.ints[k] = n
+			s.reuse = b
+			continue
 		}
+		if _, ok := settingsMax[k]; !ok {
+			return s, bad
+		}
+		n, ok := asInt(v)
+		if !ok {
+			return s, bad
+		}
+		s.ints[k] = n
 	}
+	fitOmittedBudgets(s.ints, given)
 	for k, n := range s.ints {
 		maximum := settingsMax[k]
 		if k == "contextTokens" {
