@@ -1,6 +1,7 @@
 # Generate images with FLUX.2 dev behind a dedicated authenticated backend
 
 Retired 2026-11-30: image generation was removed from Kiddo Chat.
+Superseded by [0011](0011-draw-images-from-chat-model-written-prompts.md).
 
 Accepted November 10, 2026 for the administrator preview. The original text-to-image scope below is historical; the reference-editing extension later in this decision defines the additional supported flow.
 

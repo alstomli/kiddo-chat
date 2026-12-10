@@ -44,6 +44,20 @@ _Avoid_: fine-tuned model, LoRA model, tuned base
 The model name a client asks for, mapping to one profile's base or base-plus-adapter.
 _Avoid_: model ID, model name, served name
 
+### Images
+
+**Image request**:
+What a person asks for in a conversation when they want a picture, in their own words.
+_Avoid_: image prompt, generation request
+
+**Image prompt**:
+The text the chat model writes from an image request and hands to the image model.
+_Avoid_: rewritten prompt, FLUX prompt, enhanced prompt
+
+**Image model**:
+The text-to-image model (FLUX.1-dev) that draws a picture from an image prompt. It is not a profile.
+_Avoid_: FLUX backend, image server, image profile
+
 ### Operations
 
 **Acceptance**:
