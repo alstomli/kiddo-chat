@@ -33,6 +33,7 @@ CHAT_URL = SETTINGS_PREFIX + '_CHAT_URL'
 ALIAS = 'qwen-4bit'
 LABEL = '4-bit'
 WEB_ACTIONS = ('keep', 'stage', 'enable-base', 'disable')
+IMAGE_GENERATION = {'CHAT_IMAGE_GENERATION_ENABLED': 'true', 'CHAT_WEB_SEARCH_TOOL_PARSER': 'qwen3_xml'}
 
 
 def api(method, path, body=None):
@@ -198,7 +199,10 @@ def main():
         raise RuntimeError('Pod must be running before deployment')
     if not first_release and not IMAGE.fullmatch(previous):
         raise RuntimeError(f'No previous official {LABEL} image; use first official release mode')
-    changes_env = bool(sequences or web_action != 'keep')
+    current_env = current.get('env')
+    image_generation_off = not isinstance(current_env, dict) or any(
+        current_env.get(key) != value for key, value in IMAGE_GENERATION.items())
+    changes_env = bool(sequences or web_action != 'keep' or image_generation_off)
     previous_env = current.get('env') if changes_env else None
     if changes_env and (not isinstance(previous_env, dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in previous_env.items())):
         raise RuntimeError('Cannot safely preserve the current Pod environment')
@@ -210,6 +214,8 @@ def main():
             target_env.pop(key, None)
     if web_action != 'keep':
         target_env = web_environment(target_env, web_action, verified_alias, os.environ.get('TAVILY_API_KEY', ''))
+    if changes_env:
+        target_env.update(IMAGE_GENERATION)
     if image == previous and target_env == previous_env and not first_release:
         raise RuntimeError('Requested image is already configured')
     summary(f'Pod: `{pod}`; previous image: `{previous}`; requested image: `{image}`; commit: `{os.environ.get("GITHUB_SHA", "local")}`')

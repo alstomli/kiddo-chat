@@ -20,6 +20,7 @@ RETIRED = {'RUNPOD_POD_ID': 'retiredpod', 'RUNPOD_CHAT_TOKEN': 'retired-token',
            'RUNPOD_BF16_POD_ID': 'bf16pod', 'RUNPOD_BF16_CHAT_TOKEN': 'bf16-token'}
 POD_ENV = {'MODEL_PROFILE': '4bit', 'SERVED_MODEL_NAME': 'qwen-4bit', 'MAX_NUM_SEQS': '2',
            'MAX_MODEL_LEN': '40960', 'JUPYTER_PASSWORD': 'fixture-existing-secret'}
+IMAGE_ON = {'CHAT_IMAGE_GENERATION_ENABLED': 'true', 'CHAT_WEB_SEARCH_TOOL_PARSER': 'qwen3_xml'}
 WITHOUT_PROFILE = {key: value for key, value in POD_ENV.items() if key != 'MODEL_PROFILE'}
 
 
@@ -185,7 +186,7 @@ class DeploymentTests(unittest.TestCase):
     def deploy_against_fake_runpod(self, environment, pod_env=None):
         """Run the deploy command against a fake Runpod API and record what it touched."""
         current = {'image': PREVIOUS, 'status': 'RUNNING',
-                   'env': {'MODEL_PROFILE': '4bit', 'MAX_NUM_SEQS': '1'} if pod_env is None else pod_env}
+                   'env': {'MODEL_PROFILE': '4bit', 'MAX_NUM_SEQS': '1', **IMAGE_ON} if pod_env is None else pod_env}
         patched, paths, checker_env = {}, [], {}
 
         def api(method, path, body=None):
@@ -216,9 +217,9 @@ class DeploymentTests(unittest.TestCase):
                 self.assertEqual(result['checker_env']['RUNPOD_4BIT_CHAT_TOKEN'], 'int4-token')
 
     def test_pod_with_or_without_model_profile_is_deployed_and_keeps_its_settings(self):
-        for pod_env in ({'MODEL_PROFILE': '4bit', 'MAX_NUM_SEQS': '1', 'CHAT_ENABLED': 'true'},
-                        {'MAX_NUM_SEQS': '1', 'CHAT_ENABLED': 'true'},
-                        {'MODEL_PROFILE': 'bf16', 'MAX_NUM_SEQS': '1', 'CHAT_ENABLED': 'true'}):
+        for pod_env in ({'MODEL_PROFILE': '4bit', 'MAX_NUM_SEQS': '1', 'CHAT_ENABLED': 'true', **IMAGE_ON},
+                        {'MAX_NUM_SEQS': '1', 'CHAT_ENABLED': 'true', **IMAGE_ON},
+                        {'MODEL_PROFILE': 'bf16', 'MAX_NUM_SEQS': '1', 'CHAT_ENABLED': 'true', **IMAGE_ON}):
             with self.subTest(pod_env=pod_env):
                 patched, _ = self.deploy_with_live_check(ENV, pod_env)
                 self.assertEqual(patched, {'image': IMAGE}, 'An image-only deploy sends no settings')
@@ -229,8 +230,29 @@ class DeploymentTests(unittest.TestCase):
         for sequences in ('2', '4', '5', '8'):
             with self.subTest(sequences=sequences):
                 patched, checker = self.deploy_with_live_check({**ENV, 'DEPLOY_MAX_NUM_SEQS': sequences})
-                self.assertEqual(patched['env'], {'MODEL_PROFILE': '4bit', 'MAX_NUM_SEQS': sequences})
+                self.assertEqual(patched['env'], {'MODEL_PROFILE': '4bit', 'MAX_NUM_SEQS': sequences, **IMAGE_ON})
                 self.assertEqual(checker[checker.index('--expected-concurrency') + 1], sequences)
+
+    def test_deploy_turns_on_image_generation_and_tool_calling_for_the_4bit_pod(self):
+        pod_env = {'MODEL_PROFILE': '4bit', 'MAX_NUM_SEQS': '2', 'CHAT_WEB_SEARCH_ENABLED': 'false'}
+        patched, _ = self.deploy_with_live_check(ENV, pod_env)
+        self.assertEqual(patched['env'], {**pod_env, 'CHAT_IMAGE_GENERATION_ENABLED': 'true',
+                                          'CHAT_WEB_SEARCH_TOOL_PARSER': 'qwen3_xml'},
+                         'Image generation needs the tool-call parser even with web search off')
+        self.assertEqual(patched['image'], IMAGE)
+
+    def test_pod_with_image_generation_on_gets_an_image_only_deploy(self):
+        pod_env = {'MODEL_PROFILE': '4bit', **IMAGE_ON}
+        patched, _ = self.deploy_with_live_check(ENV, pod_env)
+        self.assertEqual(patched, {'image': IMAGE})
+
+    def test_web_actions_keep_image_generation_on(self):
+        pod_env = {'MODEL_PROFILE': '4bit', 'SERVED_MODEL_NAME': 'qwen-4bit', **IMAGE_ON}
+        one = [{'model': 'qwen-4bit', 'available': False, 'reason': 'disabled'}]
+        for action in ('stage', 'disable'):
+            with self.subTest(action=action):
+                env = self.deploy_web_action(action, '', pod_env, one)[0]['env']
+                self.assertEqual({key: env[key] for key in IMAGE_ON}, IMAGE_ON)
 
     def test_image_only_deploy_keeps_concurrency_and_skips_its_live_check(self):
         patched, checker = self.deploy_with_live_check(ENV)
@@ -242,11 +264,11 @@ class DeploymentTests(unittest.TestCase):
     @patch.object(deploy, 'deploy_image')
     @patch.object(deploy, 'api', return_value={'image': PREVIOUS, 'status': 'RUNNING', 'env': {
         'MODEL_PROFILE': '4bit', 'MAX_NUM_SEQS': '8', 'CHAT_MAX_CONCURRENT': '8',
-        'CHAT_MAX_WAITING': '24', 'CHAT_RATE_LIMIT_PER_MINUTE': '80'}})
+        'CHAT_MAX_WAITING': '24', 'CHAT_RATE_LIMIT_PER_MINUTE': '80', **IMAGE_ON}})
     def test_new_concurrency_drops_old_gateway_slot_overrides_but_keeps_rate_limit(self, api, apply, summary):
         deploy.main()
         self.assertEqual(apply.call_args.kwargs['env'], {'MODEL_PROFILE': '4bit', 'MAX_NUM_SEQS': '4',
-                                                         'CHAT_RATE_LIMIT_PER_MINUTE': '80'})
+                                                         'CHAT_RATE_LIMIT_PER_MINUTE': '80', **IMAGE_ON})
 
     @patch.dict(os.environ, {**ENV, 'DEPLOY_MAX_NUM_SEQS': '2'}, clear=True)
     @patch.object(deploy, 'summary')
@@ -257,8 +279,8 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             deploy.main()
         old = {'MODEL_PROFILE': '4bit', 'MAX_NUM_SEQS': '1', 'CHAT_ENABLED': 'true', 'PRIVATE_VALUE': 'test-secret'}
-        self.assertEqual(apply.call_args_list[0].kwargs['env'], {**old, 'MAX_NUM_SEQS': '2'})
-        self.assertEqual(apply.call_args_list[1].kwargs['env'], old)
+        self.assertEqual(apply.call_args_list[0].kwargs['env'], {**old, 'MAX_NUM_SEQS': '2', **IMAGE_ON})
+        self.assertEqual(apply.call_args_list[1].kwargs['env'], old, 'Rollback also restores image generation off')
         self.assertEqual([c.args[1] for c in apply.call_args_list], [IMAGE, PREVIOUS])
         self.assertNotIn('test-secret', str(summary.call_args_list))
 
