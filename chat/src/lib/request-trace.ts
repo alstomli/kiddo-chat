@@ -1,8 +1,8 @@
 import { hasOnlyKeys, isOneOf, isRecord } from "./narrowing";
 const TRACE_PHASES = ["Chat", "Final answer", "Planning 1", "Planning 2", "Planning 3", "Planning 4"] as const;
 const TRACE_KINDS = ["request", "response", "tool", "failure"] as const;
-export const MAX_TRACE_BYTES = 32 * 1024 * 1024;
-export const MAX_SESSION_TRACE_BYTES = 96 * 1024 * 1024;
+export const MAX_TRACE_BYTES = 64 * 1024 * 1024;
+export const MAX_SESSION_TRACE_BYTES = 192 * 1024 * 1024;
 export type TraceEntry = { phase: typeof TRACE_PHASES[number]; kind: typeof TRACE_KINDS[number]; payload: Record<string, unknown> };
 export type RequestTrace = { version: 1; requestId: string; records: TraceEntry[]; complete: boolean; reason: string; bytes: number; evicted?: boolean; partial?: string };
 export type TraceUpdate = {partial: string; bytes: number} | { entry: TraceEntry; bytes: number } | { complete: boolean; reason: string };

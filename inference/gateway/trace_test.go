@@ -163,6 +163,17 @@ func TestTraceUpstreamHTTPFailurePreservesStatus(t *testing.T) {
 	}
 }
 
+func TestTraceBudgetHoldsFiveRequestsAtTheRequestByteMaximum(t *testing.T) {
+	s := chatState{gateway: &Gateway{}, w: httptest.NewRecorder(), diagnostic: map[string]any{"requestId": strings.Repeat("a", 32)}}
+	worstEscaping := strings.Repeat("\x01", MaxBody)
+	for i := 0; i < 5; i++ {
+		s.traceRecord("request", map[string]any{"sent": map[string]any{"messages": []Message{{"user", worstEscaping}}}})
+	}
+	if s.trace.limited {
+		t.Fatalf("five maximum-size requests with sixfold escaping were limited after %d bytes", s.trace.bytes)
+	}
+}
+
 func TestPlannerAggregateReserveAndTruncatedTrace(t *testing.T) {
 	for _, truncated := range []bool{false, true} {
 		t.Run(map[bool]string{false: "aggregate", true: "truncated"}[truncated], func(t *testing.T) {
