@@ -19,8 +19,11 @@ var settingsMax = map[string]int{"inputCharacters": 300000, "outputTokens": 1024
 var settingsMin = map[string]int{"inputCharacters": 1, "outputTokens": 128, "contextTokens": 256, "historyMessages": 1, "historyBytes": 128, "requestBytes": 1024, "timeoutSeconds": 1, "safetyTokens": 0}
 
 type Message struct {
-	Role    string `json:"role"`
-	Content any    `json:"content"`
+	Role       string `json:"role"`
+	Content    any    `json:"content"`
+	ToolCalls  []any  `json:"tool_calls,omitempty"`
+	ToolCallID string `json:"tool_call_id,omitempty"`
+	picture    *imagePrompt
 }
 type settings struct {
 	ints  map[string]int
@@ -137,7 +140,15 @@ func validateConversation(v any) (map[string]any, []Message, int, any, error) {
 		if !ok || entry["role"] != role || blank(content) {
 			return nil, nil, 0, nil, bad
 		}
-		messages = append(messages, Message{role, content})
+		message := Message{Role: role, Content: content}
+		if raw, exists := entry["picture"]; exists {
+			picture, err := parseHistoryPicture(raw)
+			if err != nil || role != "assistant" {
+				return nil, nil, 0, nil, bad
+			}
+			message.picture = &picture
+		}
+		messages = append(messages, message)
 	}
 	maximum := 10240
 	if x, exists := m["max_tokens"]; exists {

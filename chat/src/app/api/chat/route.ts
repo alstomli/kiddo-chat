@@ -76,6 +76,7 @@ async function handle(request: Request, deadline: RequestDeadline) {
       if (deadline.signal.aborted) throw deadline.signal.reason;
       input = validateInput(inputForAccess(input, principal.canUseAdvancedSettings, capabilities.limits));
       input.webSearch = !input.image && webSearchUsable(capabilities) ? { version: 1, mode: "auto" } : undefined;
+      if (!capabilities.imageHistory) input.messages = input.messages.map(({ role, content }) => ({ role, content }));
       if (input.image) {
         if (!capabilities.imageInput) return jsonError(IMAGE_UNSUPPORTED_ERROR, 400);
         validateImageInput(input.image, capabilities.imageInput);

@@ -4,11 +4,11 @@ import { validateSettings, jsonBytes, type ChatSettings } from "./chat-settings"
 import { parseUsage, parseTimingEvent, type GatewayTimingEvent, type TokenUsage } from "./diagnostics";
 import { MODEL } from "./models";
 import { validateImageInput } from "./image-input";
-import { imagePromptReader, type ImagePromptEvent } from "./image-generation";
+import { imagePromptReader, parseHistoryPicture, type ImagePrompt, type ImagePromptEvent } from "./image-generation";
 import { validateWebSearch, webEventReader, type WebEvent, type WebSearchRequest } from "./web-search";
 const ignoreUnusableTiming = () => {};
 export const STALE_TAB_ERROR = "Kiddo Chat now has one model and no adapter. Reload the page to keep chatting.";
-export type ChatMessage = { role: "user" | "assistant"; content: string };
+export type ChatMessage = { role: "user" | "assistant"; content: string; picture?: ImagePrompt };
 export type ChatInput = { messages: ChatMessage[]; max_tokens: number; temperature: number; settings: ChatSettings; image?: string; webSearch?: WebSearchRequest };
 
 export function validateInput(value: unknown): ChatInput {
@@ -31,7 +31,9 @@ export function validateInput(value: unknown): ChatInput {
     const role = index % 2 === 0 ? "user" : "assistant";
     if (m.role !== role || typeof m.content !== "string" || !m.content.trim())
       throw new Error("Conversation messages must alternate between you and the assistant.");
-    return { role, content: m.content };
+    if (m.picture === undefined) return { role, content: m.content };
+    if (role !== "assistant") throw new Error("Invalid conversation.");
+    return { role, content: m.content, picture: parseHistoryPicture(m.picture) };
   });
   if (messages.at(-1)?.role !== "user") throw new Error("The last message must be yours.");
   const settings = validateSettings(data.settings);

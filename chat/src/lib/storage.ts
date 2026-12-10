@@ -3,6 +3,7 @@ import { parseSourceMetadata, type SourceMetadata } from "./history-metadata";
 import { isRecord } from "./narrowing";
 import { parseWebMetadata, type WebSearchMetadata } from "./web-search";
 import { parseGeneratedImage, type GeneratedImage } from "./generated-image";
+import type { ChatMessage } from "./protocol";
 export type Message = { id: string; role: "user" | "assistant"; content: string; state?: "complete" | "stopped" | "error"; note?: string; model?: ModelId; imageName?: string; docsMode?: true; docsSources?: SourceMetadata[]; searchRequested?: true; webSearch?: WebSearchMetadata; generatedImage?: GeneratedImage };
 export type Conversation = { id: string; title: string; updatedAt: number; messages: Message[]; model: ModelId };
 export const STORAGE_KEY = "qwen-chat.conversations.v1";
@@ -48,12 +49,13 @@ export function parseConversations(raw: string | null): Conversation[] {
   } catch { return []; }
 }
 export function completedHistory(messages: Message[]) {
-  const result: { role: "user" | "assistant"; content: string }[] = [];
+  const result: ChatMessage[] = [];
   let user: Message | undefined;
   for (const message of messages) {
     if (message.role === "user") user = message;
     else if (user && message.content && message.state !== "error") {
-      result.push({ role: "user", content: user.content }, { role: "assistant", content: message.content }); user = undefined;
+      const picture = message.generatedImage && { prompt: message.generatedImage.prompt, width: message.generatedImage.width, height: message.generatedImage.height };
+      result.push({ role: "user", content: user.content }, { role: "assistant", content: message.content, ...(picture ? { picture } : {}) }); user = undefined;
     }
   }
   return result;

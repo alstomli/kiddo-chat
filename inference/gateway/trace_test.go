@@ -132,7 +132,7 @@ func TestTraceActualFittedRequestsAndImmutablePhases(t *testing.T) {
 func TestTraceUnicodeChunksSecretExclusionAndOff(t *testing.T) {
 	w := httptest.NewRecorder()
 	s := chatState{gateway: &Gateway{}, w: w, diagnostic: map[string]any{"requestId": strings.Repeat("a", 32)}}
-	payload := map[string]any{"model": "test", "messages": []Message{{"user", strings.Repeat("雪🏓", 100000)}}, "cache_salt": "SECRET", "max_tokens": 128, "temperature": 0.7, "stream": true}
+	payload := map[string]any{"model": "test", "messages": []Message{{Role: "user", Content: strings.Repeat("雪🏓", 100000)}}, "cache_salt": "SECRET", "max_tokens": 128, "temperature": 0.7, "stream": true}
 	s.traceRequest("Chat", payload, settings{})
 	s.traceStart()
 	s.traceResponse(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": "answer", "reasoning_content": "HIDDEN"}, "finish_reason": "length"}}, "usage": map[string]any{"completion_tokens": 10, "private": "SECRET"}})
@@ -154,7 +154,7 @@ func TestTraceUnicodeChunksSecretExclusionAndOff(t *testing.T) {
 func TestTraceUpstreamHTTPFailurePreservesStatus(t *testing.T) {
 	w := httptest.NewRecorder()
 	s := chatState{gateway: &Gateway{}, w: w, diagnostic: map[string]any{"requestId": strings.Repeat("a", 32)}}
-	s.traceRequest("Chat", map[string]any{"model": "test", "messages": []Message{{"user", "synthetic"}}}, settings{})
+	s.traceRequest("Chat", map[string]any{"model": "test", "messages": []Message{{Role: "user", Content: "synthetic"}}}, settings{})
 	s.fail(503, "Model unavailable", "", 0)
 	var body map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
@@ -167,7 +167,7 @@ func TestTraceBudgetHoldsFiveRequestsAtTheRequestByteMaximum(t *testing.T) {
 	s := chatState{gateway: &Gateway{}, w: httptest.NewRecorder(), diagnostic: map[string]any{"requestId": strings.Repeat("a", 32)}}
 	worstEscaping := strings.Repeat("\x01", MaxBody)
 	for i := 0; i < 5; i++ {
-		s.traceRecord("request", map[string]any{"sent": map[string]any{"messages": []Message{{"user", worstEscaping}}}})
+		s.traceRecord("request", map[string]any{"sent": map[string]any{"messages": []Message{{Role: "user", Content: worstEscaping}}}})
 	}
 	if s.trace.limited {
 		t.Fatalf("five maximum-size requests with sixfold escaping were limited after %d bytes", s.trace.bytes)
