@@ -16,6 +16,9 @@ export type ImageJobsDeps<Handle> = {
   onChange: (jobs: ReadonlyMap<string, ImageJob>) => void;
   onSubmitted?: (id: string, submission: { seed: number; jobId: string }) => void;
 };
+// Status-route replies that waiting cannot change: a bad job ID, a lost session, an unknown job,
+// or picture drawing not set up. Network errors and other 5xx replies are worth polling through.
+const PERMANENT_STATUS_ERRORS = new Set([400, 401, 403, 404, 503]);
 const PICTURE_DATA_URL = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/;
 
 async function replyJson(response: Response) {
@@ -76,19 +79,21 @@ export class ImageJobs<Handle> {
   private async poll(id: string) {
     const job = this.jobs.get(id);
     if (!job || (job.status !== "waiting" && job.status !== "drawing")) return;
+    const failed: ImageJob = { status: "failed", jobId: job.jobId, seed: job.seed, submittedAt: job.submittedAt };
+    const pastDeadline = () => this.deps.now() - job.submittedAt >= IMAGE_JOB_DEADLINE_MS;
+    if (pastDeadline()) { this.set(id, failed); return; }
     let next: ImageJob = job;
     try {
       const response = await this.deps.fetch(`/api/image/status?job=${encodeURIComponent(job.jobId)}`, { cache: "no-store" });
       const body = await replyJson(response);
-      if (response.status === 401) next = { status: "failed", jobId: job.jobId, seed: job.seed, submittedAt: job.submittedAt };
+      if (PERMANENT_STATUS_ERRORS.has(response.status)) next = failed;
       else if (response.ok && isRecord(body)) {
         if (body.status === "waiting" || body.status === "drawing") next = { ...job, status: body.status };
         else if (body.status === "done" && typeof body.image === "string" && PICTURE_DATA_URL.test(body.image)) next = { ...job, status: "done", image: body.image };
-        else if (body.status === "failed") next = { status: "failed", jobId: job.jobId, seed: job.seed, submittedAt: job.submittedAt };
+        else if (body.status === "failed") next = failed;
       }
     } catch { next = job; }
-    if ((next.status === "waiting" || next.status === "drawing") && this.deps.now() - job.submittedAt >= IMAGE_JOB_DEADLINE_MS)
-      next = { status: "failed", jobId: job.jobId, seed: job.seed, submittedAt: job.submittedAt };
+    if ((next.status === "waiting" || next.status === "drawing") && pastDeadline()) next = failed;
     if (next !== job) this.set(id, next);
     if (next.status === "waiting" || next.status === "drawing") this.schedulePoll(id);
   }

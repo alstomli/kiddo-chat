@@ -99,6 +99,36 @@ test("a signed-out poll fails instead of polling forever", async () => {
   assert.equal(h.latest.get("m1")?.status, "failed"); assert.equal(h.pending, 0);
 });
 
+test("a status reply that cannot change by waiting ends the card at once", async () => {
+  for (const status of [400, 401, 403, 404, 503]) {
+    const h = harness({ "/api/image": [submitted], status: [() => Response.json({ error: "No." }, { status })] });
+    h.jobs.start("m1", picture); await h.settle(); await h.settle();
+    await h.advance(IMAGE_POLL_INTERVAL_MS);
+    assert.equal(h.latest.get("m1")?.status, "failed", `status ${status}`);
+    assert.equal(h.pending, 0, `status ${status} stops polling`);
+  }
+});
+
+test("a gateway or server error while polling keeps polling", async () => {
+  for (const status of [500, 502, 504]) {
+    const h = harness({ "/api/image": [submitted], status: [() => new Response("down", { status }), state("drawing")] });
+    h.jobs.start("m1", picture); await h.settle(); await h.settle();
+    await h.advance(IMAGE_POLL_INTERVAL_MS);
+    assert.equal(h.latest.get("m1")?.status, "waiting", `status ${status}`);
+    await h.advance(IMAGE_POLL_INTERVAL_MS);
+    assert.equal(h.latest.get("m1")?.status, "drawing", `status ${status} polls again`);
+  }
+});
+
+test("a poll that comes due after the 15-minute deadline fails the card without asking again", async () => {
+  const h = harness({ "/api/image": [submitted], status: [state("waiting")] });
+  h.jobs.start("m1", picture); await h.settle(); await h.settle();
+  await h.advance(IMAGE_JOB_DEADLINE_MS + IMAGE_POLL_INTERVAL_MS);
+  assert.equal(h.latest.get("m1")?.status, "failed");
+  assert.equal(h.requests.length, 1, "no status request is sent once the deadline has passed");
+  assert.equal(h.pending, 0);
+});
+
 const render = (job: ImageJob | undefined) => renderToStaticMarkup(createElement(ImageCard, { picture, job, onRetry: () => {}, onShowAgain: () => {} }));
 
 test("the card shows Waiting for GPU, then Drawing, with the prompt collapsed", () => {
