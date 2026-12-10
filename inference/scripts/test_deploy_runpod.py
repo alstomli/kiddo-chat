@@ -19,7 +19,7 @@ WEB_ENV = {**ENV, 'TAVILY_API_KEY': 'fixture-provider-key'}
 RETIRED = {'RUNPOD_POD_ID': 'retiredpod', 'RUNPOD_CHAT_TOKEN': 'retired-token',
            'RUNPOD_BF16_POD_ID': 'bf16pod', 'RUNPOD_BF16_CHAT_TOKEN': 'bf16-token'}
 POD_ENV = {'MODEL_PROFILE': '4bit', 'SERVED_MODEL_NAME': 'qwen-4bit', 'MAX_NUM_SEQS': '2',
-           'MAX_MODEL_LEN': '40960', 'JUPYTER_PASSWORD': 'fixture-existing-secret'}
+           'MAX_MODEL_LEN': '102400', 'JUPYTER_PASSWORD': 'fixture-existing-secret'}
 IMAGE_ON = {'CHAT_IMAGE_GENERATION_ENABLED': 'true', 'CHAT_WEB_SEARCH_TOOL_PARSER': 'qwen3_xml'}
 WITHOUT_PROFILE = {key: value for key, value in POD_ENV.items() if key != 'MODEL_PROFILE'}
 
