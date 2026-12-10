@@ -114,7 +114,7 @@ class ModelHandler(BaseHTTPRequestHandler):
                 return self.reply({'error': 'SECRET tokenizer'}, 500)
             if self.server.mode == 'bad-count':
                 return self.reply({'count': True})
-            count = 50000 if len(body['messages']) > 2 or prompt == 'oversized' else 100
+            count = 100000 if len(body['messages']) > 2 or prompt == 'oversized' else 100
             return self.reply({'count': count})
         if self.path != '/v1/chat/completions':
             return self.reply({}, 404)
