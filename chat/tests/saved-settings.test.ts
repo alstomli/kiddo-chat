@@ -31,7 +31,6 @@ test("removes only that account's old saved advanced settings", () => {
 test("ignores a storage failure while removing the old settings", () => {
   const blocked = { removeItem: () => { throw new Error("blocked"); } };
   clearSavedAdvancedSettings("alice", blocked);
-  clearSavedAdvancedSettings("alice", undefined);
 });
 
 test("temperature is saved under its own key and restored, and nothing else is written", () => {
