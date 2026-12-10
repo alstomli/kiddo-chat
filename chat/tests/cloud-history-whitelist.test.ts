@@ -141,7 +141,7 @@ test('the history RPCs the client calls are defined, and the RPCs older clients 
   const file = latestMigrationDefining('function public.get_chat_history_v3(');
   assert.ok(file, 'a migration defines get_chat_history_v3');
   const sql = readFileSync(join(MIGRATIONS, file), 'utf8');
-  assert.ok(sql.includes("'CREATE OR REPLACE FUNCTION public.save_chat_v3('"), 'the same migration creates save_chat_v3');
+  assert.ok(sql.includes('create or replace function public.save_chat_v3('), 'the same migration creates save_chat_v3');
   const olderReader = between(sql, 'function public.get_chat_history_v2(', '$$;');
   const olderWriter = between(sql, 'function public.save_chat_v2(', '$$;');
   for (const older of [olderReader, olderWriter]) assert.ok(older.includes(`value->'generatedImage'->'version' = '${GENERATED_IMAGE_VERSION}'::jsonb`), 'an older client never erases or misreads a picture');
