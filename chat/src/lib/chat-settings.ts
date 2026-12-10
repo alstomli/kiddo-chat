@@ -1,5 +1,4 @@
 import { isRecord } from "./narrowing";
-import { MODEL, type ModelId } from "./models";
 export const SETTINGS_KEY = "qwen-chat.settings.v1";
 export const MODEL_SETTINGS_KEY = "qwen-chat.model-settings.v1";
 export const DEFAULT_SETTINGS = {
@@ -68,20 +67,6 @@ export function fitSettings(value: unknown, limits: ChatSettings = SETTINGS_MAX)
   }
   result.outputTokens = Math.min(result.outputTokens, result.contextTokens - result.safetyTokens - 1);
   return result;
-}
-
-export function parseSettings(raw: string | null): ChatSettings {
-  try { return fitSettings(JSON.parse(raw ?? "null")); } catch { return { ...DEFAULT_SETTINGS }; }
-}
-
-export type StoredModelSettings = Record<ModelId, ChatSettings>;
-export function parseModelSettings(raw: string | null): ChatSettings {
-  let value: unknown;
-  try { value = JSON.parse(raw ?? "null"); } catch { value = null; }
-  return isRecord(value) && value[MODEL.id] ? fitSettings(value[MODEL.id]) : { ...DEFAULT_SETTINGS };
-}
-export function storedModelSettings(settings: ChatSettings): StoredModelSettings {
-  return { [MODEL.id]: settings };
 }
 
 export function parseServerLimits(value: unknown): ChatSettings {

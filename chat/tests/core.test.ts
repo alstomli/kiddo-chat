@@ -4,14 +4,12 @@ import { sameOrigin } from "../src/lib/auth";
 import { consumeCompletion, validateInput } from "../src/lib/protocol";
 import { completedHistory, parseConversations } from "../src/lib/storage";
 import { connectionConfig, readJson } from "../src/lib/server";
-import { DEFAULT_SETTINGS, SETTINGS_MAX, fitSettings, parseSettings, parseServerLimits, validateSettings, fitMessages, jsonBytes, gatewaySettings } from "../src/lib/chat-settings";
+import { DEFAULT_SETTINGS, SETTINGS_MAX, fitSettings, parseServerLimits, validateSettings, fitMessages, jsonBytes, gatewaySettings } from "../src/lib/chat-settings";
 process.env.CHAT_PASSWORD = "test-password-only-123456789";
 process.env.SESSION_SECRET = "test-signing-secret-" + "x".repeat(40);
 
-test("prefix reuse defaults on, persists off, and requires gateway support", () => {
-  assert.equal(parseSettings(null).reuseCachedPrefixes, true);
-  assert.equal(parseSettings('{"outputTokens":512}').reuseCachedPrefixes, true);
-  assert.equal(parseSettings('{"reuseCachedPrefixes":false}').reuseCachedPrefixes, false);
+test("prefix reuse defaults on, can be turned off, and requires gateway support", () => {
+  assert.equal(DEFAULT_SETTINGS.reuseCachedPrefixes, true);
   const settings = { ...DEFAULT_SETTINGS, reuseCachedPrefixes: false };
   assert.equal(validateInput({ messages: [{role: "user", content: "hello"}], settings }).settings.reuseCachedPrefixes, false);
   for (const value of ["false", 0, null]) assert.throws(() => validateSettings({ reuseCachedPrefixes: value }));
@@ -92,10 +90,7 @@ test("production disables sample replies and requires an HTTPS gateway in the 4-
   }
 });
 
-test("settings recover from bad storage and fit a smaller connected model", () => {
-  assert.deepEqual(parseSettings("bad JSON"), DEFAULT_SETTINGS);
-  assert.deepEqual(parseSettings(null), DEFAULT_SETTINGS);
-  assert.equal(parseSettings(JSON.stringify({ outputTokens: 512 })).outputTokens, 512);
+test("settings fit a smaller connected model", () => {
   const fitted = fitSettings({ ...DEFAULT_SETTINGS, outputTokens: 100000 }, { ...SETTINGS_MAX, contextTokens: 4096 });
   assert.equal(fitted.contextTokens, 4096);
   assert.ok(fitted.outputTokens + fitted.safetyTokens < fitted.contextTokens);
