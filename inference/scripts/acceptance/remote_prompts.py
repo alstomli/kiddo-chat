@@ -49,7 +49,7 @@ def build(target, seed, lines):
         body = candidate
     actual = count(body)
     assert actual == target, (target, actual)
-    assert len(body) <= 120000
+    assert len(body) <= 300000
     return body, actual
 
 

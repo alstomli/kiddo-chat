@@ -193,7 +193,7 @@ func (g *Gateway) health(w http.ResponseWriter, r *http.Request) {
 	for k, n := range settingsMax {
 		limits[k] = n
 	}
-	limits["contextTokens"] = min(capacity, 40960)
+	limits["contextTokens"] = min(capacity, settingsMax["contextTokens"])
 	limits["reuseCachedPrefixes"] = true
 	diagnosticsVersion := 0
 	if g.cfg.Diagnostics {

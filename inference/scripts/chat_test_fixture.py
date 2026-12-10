@@ -41,7 +41,7 @@ def image_signature(body):
 
 class Model(BaseHTTPRequestHandler):
     def do_GET(self):
-        cards = [{'id': MODEL, 'max_model_len': 40960}]
+        cards = [{'id': MODEL, 'max_model_len': 102400}]
         data = json.dumps({'data': cards}).encode() if self.path == '/v1/models' else b''
         self.send_response(200); self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
 
@@ -113,7 +113,7 @@ if __name__ == '__main__':
                'SERVED_MODEL_NAME': MODEL,
                'MODEL_PROFILE': '4bit',
                'CHAT_IMAGE_INPUT_ENABLED': str(IMAGE_INPUT).lower(),
-               'CHAT_REQUIRE_USER_ID': 'true', 'MAX_MODEL_LEN': '40960',
+               'CHAT_REQUIRE_USER_ID': 'true', 'MAX_MODEL_LEN': '102400',
                'MAX_NUM_SEQS': '2', 'CHAT_USER_MAX_CONCURRENT': '1',
                'CHAT_USER_MAX_WAITING': '1', 'CHAT_USER_RATE_LIMIT_PER_MINUTE': '6'}
         child = subprocess.Popen([binary], env=env)

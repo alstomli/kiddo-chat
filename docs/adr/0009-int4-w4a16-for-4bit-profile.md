@@ -16,5 +16,5 @@ The `bf16` profile needs an RTX PRO 6000 (96 GB), which costs more credits than 
 
 ## Consequences
 
-- Concurrency on the `4bit` profile is whatever passes the near-context acceptance wave at 40,960 context (minimum 2), not the `bf16` profile's 8.
+- Concurrency on the `4bit` profile is whatever passes the near-context acceptance wave at the profile's context limit (minimum 2), not the `bf16` profile's 8.
 - MTP speculative decoding is left off at first because its memory competes with the KV cache. Turning it on later is a separate experiment.

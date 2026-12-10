@@ -65,13 +65,13 @@ revision, a checkpoint that is not compressed-tensors W4A16, or one without the 
 tower. A fresh volume needs no `config.json`, because the pin already names the model;
 if one exists, its `model_id` must be `RedHatAI/Qwen3.8-27B-INT4`. The launcher serves
 `qwen-4bit` (override with `SERVED_MODEL_NAME`) with `--kv-cache-dtype fp8`, no CPU weight
-offload, a 40,960-token context, vision, optional CPU KV offload and tool parser, and
+offload, a 102,400-token context, vision, optional CPU KV offload and tool parser, and
 refuses a non-zero `CPU_OFFLOAD_GB`. FlashInfer JIT-compiles its FP8-KV decode kernel on
 the RTX PRO 4500 at first start, so the launcher requires `nvcc` under `CUDA_HOME` and
 `ninja` (the base image provides both). Caches stay on the container disk under
 `/opt/qwen-4bit`.
 
-Defaults are 40,960 context tokens and two sequences, with no batching collection
+Defaults are 102,400 context tokens and two sequences, with no batching collection
 window. These are source defaults, not a description of the running Pod. The [runtime
 snapshot](deployments/qwen-4bit/CURRENT.md) records configured overrides, including
 CPU KV-cache residency. Existing Pod overrides take precedence. Preserve current volume,

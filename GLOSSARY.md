@@ -32,6 +32,14 @@ _Avoid_: backend, variant, mode, engine
 The INT4-quantized Qwen3.8-27B weights served by the `4bit` profile.
 _Avoid_: quantized model, AWQ model, small model, 4-bit model
 
+**Context limit**:
+The most tokens one request to a profile can hold. It is set on the profile's Pod and shared by everyone using that profile.
+_Avoid_: context window, max length
+
+**Context budget**:
+How much of the context limit one person's requests may use. It is never above the context limit, and when a conversation outgrows it, the oldest exchanges are left out.
+_Avoid_: token limit, context size
+
 **Alias**:
 The model name a client asks for, mapping to the 4-bit base.
 _Avoid_: model ID, model name, served name

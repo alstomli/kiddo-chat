@@ -47,12 +47,12 @@ func TestHistoryAndDocumentationEncoding(t *testing.T) {
 func TestSettingsRejectUnknownAndExplicitNull(t *testing.T) {
 	for _, raw := range []string{`null`, `{"outputTokens":128.0}`, `{"unknown":1}`, `{"reuseCachedPrefixes":1}`} {
 		v, _ := decodeJSON([]byte(raw))
-		if _, e := validateSettings(v, true, 40960); e == nil {
+		if _, e := validateSettings(v, true, 102400); e == nil {
 			t.Fatal("accepted " + raw)
 		}
 	}
-	s, e := validateSettings(nil, false, 4096)
-	if e != nil || s.ints["outputTokens"] != 4063 {
+	s, e := validateSettings(nil, false, 8192)
+	if e != nil || s.ints["outputTokens"] != 4095 {
 		t.Fatalf("adaptive default: %+v %v", s, e)
 	}
 	if _, e := validateDocs([]any{map[string]any{"heading": "h", "passage": strings.Repeat("😀", 901)}}); e == nil {
