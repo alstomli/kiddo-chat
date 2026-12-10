@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { requestAuthenticated, requestPrincipal } from "../src/lib/auth";
 import { canUseAdvancedSettings, inputForAccess, settingsForAccess } from "../src/lib/settings-access";
 import { DEFAULT_SETTINGS, SETTINGS_MAX, fitSettings, type ChatSettings } from "../src/lib/chat-settings";
-import { parseModelSettings } from "../src/lib/chat-settings";
 import { validateInput } from "../src/lib/protocol";
 import { DIAGNOSTICS_HEADER } from "../src/lib/diagnostics";
 import { POST } from "../src/app/api/chat/route";
@@ -67,8 +66,8 @@ test("only the two verified account IDs grant advanced access; metadata, headers
   });
 });
 
-test("restored preferences cannot override normal account defaults", () => {
-  const preferences = parseModelSettings(JSON.stringify({ "4bit": { ...DEFAULT_SETTINGS, outputTokens: 256, reuseCachedPrefixes: false } }));
+test("preferences cannot override normal account defaults", () => {
+  const preferences = { ...DEFAULT_SETTINGS, outputTokens: 256, reuseCachedPrefixes: false };
   assert.deepEqual(settingsForAccess(preferences, false, smallLimits), fitSettings(DEFAULT_SETTINGS, smallLimits));
   assert.equal(settingsForAccess(preferences, false).reuseCachedPrefixes, true);
   assert.equal(settingsForAccess(preferences, true).outputTokens, 256);
@@ -111,6 +110,18 @@ test("normal crafted requests replace every restricted field and fit defaults to
     const before = fixture.calls.length;
     assert.equal((await POST(fixture.request({ ignored: "x".repeat(SETTINGS_MAX.requestBytes) }))).status, 400);
     assert.equal(fixture.calls.length, before, "Raw oversized JSON must not reach a gateway");
+  });
+});
+
+test("accounts without advanced access receive the maximum defaults and send them", async () => {
+  assert.equal(settingsForAccess({ ...DEFAULT_SETTINGS, contextTokens: 2048 }, false).contextTokens, 102400);
+  assert.deepEqual(settingsForAccess({ ...DEFAULT_SETTINGS, outputTokens: 256 }, false), SETTINGS_MAX);
+  await gatewayFixture(async fixture => {
+    const response = await POST(fixture.request({ settings: { ...DEFAULT_SETTINGS, contextTokens: 2048, outputTokens: 256 } }));
+    assert.equal(response.status, 200); await response.text();
+    const sent = fixture.calls.at(-1)!.body!;
+    assert.deepEqual({ ...sent.settings, timeoutSeconds: SETTINGS_MAX.timeoutSeconds }, SETTINGS_MAX);
+    assert.equal(sent.settings.contextTokens, 102400); assert.equal(sent.max_tokens, 10240);
   });
 });
 

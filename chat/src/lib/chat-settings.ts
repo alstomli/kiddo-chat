@@ -1,20 +1,19 @@
 import { isRecord } from "./narrowing";
-import { MODEL, type ModelId } from "./models";
 export const SETTINGS_KEY = "qwen-chat.settings.v1";
 export const MODEL_SETTINGS_KEY = "qwen-chat.model-settings.v1";
-export const DEFAULT_SETTINGS = {
-  inputCharacters: 120000,
-  outputTokens: 7680,
-  contextTokens: 40960,
+export const SETTINGS_MAX = {
+  inputCharacters: 300000,
+  outputTokens: 10240,
+  contextTokens: 102400,
   historyMessages: 799,
-  historyBytes: 580000,
-  requestBytes: 640000,
+  historyBytes: 1450000,
+  requestBytes: 1600000,
   timeoutSeconds: 2400,
-  safetyTokens: 32,
+  safetyTokens: 4096,
   reuseCachedPrefixes: true,
 };
-export type ChatSettings = typeof DEFAULT_SETTINGS;
-export const SETTINGS_MAX: ChatSettings = { ...DEFAULT_SETTINGS, outputTokens: 10240, safetyTokens: 4096 };
+export type ChatSettings = typeof SETTINGS_MAX;
+export const DEFAULT_SETTINGS: ChatSettings = { ...SETTINGS_MAX };
 export const SETTINGS_MIN: ChatSettings = {
   inputCharacters: 1, outputTokens: 128, contextTokens: 256, historyMessages: 1,
   historyBytes: 128, requestBytes: 1024, timeoutSeconds: 1, safetyTokens: 0,
@@ -42,14 +41,32 @@ export function validateSettings(value: unknown, limits: ChatSettings = SETTINGS
   if (!reuseCachedPrefixes && !limits.reuseCachedPrefixes) throw new Error("Update the gateway to control prefix reuse.");
   const result = { ...DEFAULT_SETTINGS, reuseCachedPrefixes };
   for (const { key, label } of SETTING_FIELDS) {
-    const candidate = Object.hasOwn(data, key) ? data[key] : DEFAULT_SETTINGS[key];
+    if (!Object.hasOwn(data, key)) { result[key] = Math.min(DEFAULT_SETTINGS[key], limits[key]); continue; }
+    const candidate = data[key];
     if (typeof candidate !== "number" || !Number.isInteger(candidate) || candidate < SETTINGS_MIN[key] || candidate > limits[key])
       throw new Error(`${label} must be between ${SETTINGS_MIN[key]} and ${limits[key]}.`);
     result[key] = candidate;
   }
+  fitOmittedBudgets(result, Object.hasOwn(data, "outputTokens"), Object.hasOwn(data, "safetyTokens"));
   if (result.outputTokens + result.safetyTokens >= result.contextTokens)
     throw new Error("Context budget must leave room for input after output and safety tokens.");
   return result;
+}
+
+function fitOmittedBudgets(result: ChatSettings, outputGiven: boolean, safetyGiven: boolean): void {
+  if (!outputGiven && !safetyGiven) fitBudgets(result);
+  else if (!safetyGiven) result.safetyTokens = Math.max(0, Math.min(result.safetyTokens, result.contextTokens - result.outputTokens - 1));
+  else if (!outputGiven) result.outputTokens = Math.min(result.outputTokens, result.contextTokens - result.safetyTokens - 1);
+}
+
+function fitBudgets(result: ChatSettings): void {
+  result.safetyTokens = Math.min(result.safetyTokens, result.contextTokens - SETTINGS_MIN.outputTokens - 1);
+  if (result.outputTokens + result.safetyTokens >= result.contextTokens) {
+    const reserveLeavingInputSpace = Math.floor(result.contextTokens / 4);
+    result.safetyTokens = Math.min(result.safetyTokens, reserveLeavingInputSpace);
+    result.outputTokens = Math.max(SETTINGS_MIN.outputTokens, Math.floor((result.contextTokens - result.safetyTokens) / 2));
+  }
+  result.outputTokens = Math.min(result.outputTokens, result.contextTokens - result.safetyTokens - 1);
 }
 
 export function fitSettings(value: unknown, limits: ChatSettings = SETTINGS_MAX): ChatSettings {
@@ -60,28 +77,8 @@ export function fitSettings(value: unknown, limits: ChatSettings = SETTINGS_MAX)
     const candidate = data[key];
     result[key] = Math.max(SETTINGS_MIN[key], Math.min(limits[key], typeof candidate === "number" && Number.isInteger(candidate) ? candidate : DEFAULT_SETTINGS[key]));
   }
-  result.safetyTokens = Math.min(result.safetyTokens, result.contextTokens - SETTINGS_MIN.outputTokens - 1);
-  if (result.outputTokens + result.safetyTokens >= result.contextTokens) {
-    const reserveLeavingInputSpace = Math.floor(result.contextTokens / 4);
-    result.safetyTokens = Math.min(result.safetyTokens, reserveLeavingInputSpace);
-    result.outputTokens = Math.max(SETTINGS_MIN.outputTokens, Math.floor((result.contextTokens - result.safetyTokens) / 2));
-  }
-  result.outputTokens = Math.min(result.outputTokens, result.contextTokens - result.safetyTokens - 1);
+  fitBudgets(result);
   return result;
-}
-
-export function parseSettings(raw: string | null): ChatSettings {
-  try { return fitSettings(JSON.parse(raw ?? "null")); } catch { return { ...DEFAULT_SETTINGS }; }
-}
-
-export type StoredModelSettings = Record<ModelId, ChatSettings>;
-export function parseModelSettings(raw: string | null): ChatSettings {
-  let value: unknown;
-  try { value = JSON.parse(raw ?? "null"); } catch { value = null; }
-  return isRecord(value) && value[MODEL.id] ? fitSettings(value[MODEL.id]) : { ...DEFAULT_SETTINGS };
-}
-export function storedModelSettings(settings: ChatSettings): StoredModelSettings {
-  return { [MODEL.id]: settings };
 }
 
 export function parseServerLimits(value: unknown): ChatSettings {

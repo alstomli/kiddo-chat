@@ -68,7 +68,7 @@ func TestTraceActualFittedRequestsAndImmutablePhases(t *testing.T) {
 				_ = json.NewDecoder(r.Body).Decode(&payload)
 				if r.URL.Path == "/tokenize" {
 					if !web && len(payload["messages"].([]any)) > 2 {
-						io.WriteString(w, `{"count":40900}`)
+						io.WriteString(w, `{"count":98200}`)
 					} else {
 						io.WriteString(w, `{"count":10}`)
 					}
@@ -160,6 +160,17 @@ func TestTraceUpstreamHTTPFailurePreservesStatus(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
 	if w.Code != 503 || body["trace"] == nil || strings.Contains(w.Header().Get("X-Chat-Diagnostics"), "synthetic") {
 		t.Fatal("failure trace/status")
+	}
+}
+
+func TestTraceBudgetHoldsFiveRequestsAtTheRequestByteMaximum(t *testing.T) {
+	s := chatState{gateway: &Gateway{}, w: httptest.NewRecorder(), diagnostic: map[string]any{"requestId": strings.Repeat("a", 32)}}
+	worstEscaping := strings.Repeat("\x01", MaxBody)
+	for i := 0; i < 5; i++ {
+		s.traceRecord("request", map[string]any{"sent": map[string]any{"messages": []Message{{"user", worstEscaping}}}})
+	}
+	if s.trace.limited {
+		t.Fatalf("five maximum-size requests with sixfold escaping were limited after %d bytes", s.trace.bytes)
 	}
 }
 

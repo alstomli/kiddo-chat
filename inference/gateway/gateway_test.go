@@ -50,7 +50,7 @@ func testGateway(t *testing.T, c Config, h http.Handler) (*Gateway, *httptest.Se
 func basicUpstream(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/v1/models":
-		io.WriteString(w, `{"data":[{"id":"qwen-4bit","max_model_len":40960}]}`)
+		io.WriteString(w, `{"data":[{"id":"qwen-4bit","max_model_len":102400}]}`)
 	case "/tokenize":
 		io.WriteString(w, `{"count":10}`)
 	case "/health":
@@ -73,7 +73,7 @@ func TestGatewayAuthenticationValidationAndBodyBound(t *testing.T) {
 		{"identity missing", testRequest, "", strings.Repeat("t", 32), 400, "user_identity"},
 		{"identity combined", testRequest, testIdentity + ", " + testIdentity, strings.Repeat("t", 32), 400, "user_identity"},
 		{"bad settings", strings.TrimSuffix(testRequest, "}") + `,"settings":null}`, testIdentity, strings.Repeat("t", 32), 400, ""},
-		{"bounded body", strings.Repeat(" ", MaxBody+1), testIdentity, strings.Repeat("t", 32), 413, ""},
+		{"bounded body", strings.Repeat(" ", 1600001), testIdentity, strings.Repeat("t", 32), 413, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := authorizedRequest(context.Background(), server.URL, tc.body)
@@ -119,7 +119,7 @@ func TestGatewayTokenFittingDiagnosticsAndDocs(t *testing.T) {
 		if r.URL.Path == "/tokenize" {
 			tokenConversations = append(tokenConversations, payload.Messages)
 			if len(payload.Messages) > 2 {
-				io.WriteString(w, `{"count":40900}`)
+				io.WriteString(w, `{"count":98200}`)
 			} else {
 				io.WriteString(w, `{"count":10}`)
 			}
@@ -150,7 +150,7 @@ func TestGatewayTokenFittingDiagnosticsAndDocs(t *testing.T) {
 	if e := json.Unmarshal([]byte(response.Header.Get("X-Chat-Diagnostics")), &diagnostics); e != nil {
 		t.Fatal(e)
 	}
-	if diagnostics["inputTokensBefore"] != float64(40900) || diagnostics["inputTokensAfter"] != float64(10) {
+	if diagnostics["inputTokensBefore"] != float64(98200) || diagnostics["inputTokensAfter"] != float64(10) {
 		t.Fatal(diagnostics)
 	}
 	mu.Lock()

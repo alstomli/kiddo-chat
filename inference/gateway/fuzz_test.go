@@ -22,11 +22,11 @@ func FuzzRequestValidation(f *testing.F) {
 			return
 		}
 		_, _, _, _, _ = validateConversation(value)
-		_, _ = validateSettings(value, true, 40960)
+		_, _ = validateSettings(value, true, 102400)
 		_, _ = validateDocs(value)
 		if m, ok := value.(map[string]any); ok {
 			_, _ = validateDocs(m["docsPassages"])
-			_, _ = validateSettings(m["settings"], true, 40960)
+			_, _ = validateSettings(m["settings"], true, 102400)
 		}
 	})
 }

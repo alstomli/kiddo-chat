@@ -42,7 +42,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.path == '/v1/models':
             base = sys.argv[sys.argv.index('--served-model-name') + 1]
-            cards = [{'id': base, 'max_model_len': int(os.environ.get('MAX_MODEL_LEN', '40960'))}]
+            cards = [{'id': base, 'max_model_len': int(os.environ.get('MAX_MODEL_LEN', '102400'))}]
             self.wfile.write(json.dumps({'data': cards}).encode())
         else:
             self.wfile.write(b'vllm:num_requests_running 0\\n')
@@ -239,11 +239,11 @@ def hf_hub_download(model_id, filename, revision, local_dir):
                 self.assertTrue(self.lock_is_held(), 'The running deployment holds /tmp/qwen-4bit.lock')
                 self.stop()
                 self.assertEqual(health['model'], 'qwen-4bit')
-                self.assertEqual(health['limits']['contextTokens'], 40960)
+                self.assertEqual(health['limits']['contextTokens'], 102400)
                 args = json.loads(args_file.read_text())
                 self.assertEqual(args[0:2], ['serve', str(model_root / 'model')])
                 for key, value in [('--served-model-name', 'qwen-4bit'), ('--kv-cache-dtype', 'fp8'),
-                                   ('--max-model-len', '40960'), ('--max-num-seqs', '2'),
+                                   ('--max-model-len', '102400'), ('--max-num-seqs', '2'),
                                    ('--gpu-memory-utilization', '0.90'), ('--reasoning-parser', 'qwen3'),
                                    ('--safetensors-load-strategy', 'eager')]:
                     self.assertEqual(args[args.index(key) + 1], value)
@@ -320,7 +320,7 @@ def hf_hub_download(model_id, filename, revision, local_dir):
         args = self.engine_args(CPU_OFFLOAD_GB='0', KV_OFFLOAD_CPU_GIB='64', CUDA_DECODE_GRAPHS='true')
         self.assertNotIn('--enforce-eager', args)
         self.assertEqual(args[args.index('--max-num-seqs') + 1], '2')
-        self.assertEqual(args[args.index('--max-model-len') + 1], '40960')
+        self.assertEqual(args[args.index('--max-model-len') + 1], '102400')
         self.assertEqual(args[args.index('--gpu-memory-utilization') + 1], '0.90')
         self.assertEqual(args[args.index('--kv-cache-dtype') + 1], 'fp8')
         self.assertNotIn('--cpu-offload-gb', args)
@@ -341,7 +341,7 @@ def hf_hub_download(model_id, filename, revision, local_dir):
     def test_eight_sequence_graph_profile_uses_padded_capture_buckets(self):
         args = self.engine_args(MAX_NUM_SEQS='8', CUDA_DECODE_GRAPHS='true')
         self.assertEqual(args[args.index('--max-num-seqs') + 1], '8')
-        self.assertEqual(args[args.index('--max-model-len') + 1], '40960')
+        self.assertEqual(args[args.index('--max-model-len') + 1], '102400')
         self.assertNotIn('--cpu-offload-gb', args)
         self.assertEqual(json.loads(args[args.index('--compilation-config') + 1]),
                          {'mode': 0, 'cudagraph_mode': 'FULL_DECODE_ONLY', 'cudagraph_capture_sizes': [1, 2, 4, 8]})
@@ -484,6 +484,14 @@ def hf_hub_download(model_id, filename, revision, local_dir):
                 self.assertIn('CHAT_GATEWAY_IMPLEMENTATION must be go or unset', output)
                 self.closed(8000)
 
+    def test_an_explicit_lower_max_model_len_is_honored(self):
+        args_file = self.root / 'lower-args.json'
+        self.start(CHAT_ENABLED='true', MAX_MODEL_LEN='65536', FAKE_ARG_FILE=str(args_file))
+        health = json.loads(self.ready(self.chat_port, True, '/health'))
+        self.assertEqual(health['limits']['contextTokens'], 65536)
+        args = json.loads(args_file.read_text())
+        self.assertEqual(args[args.index('--max-model-len') + 1], '65536')
+
     def test_stages_the_pinned_int4_base_and_serves_qwen_4bit(self):
         args_file = self.root / 'vllm-args.json'
         self.start(CHAT_ENABLED='true', CHAT_IMAGE_INPUT_ENABLED='true', MAX_NUM_SEQS='5',
@@ -492,13 +500,13 @@ def hf_hub_download(model_id, filename, revision, local_dir):
         self.assertEqual(health['model'], 'qwen-4bit')
         self.assertEqual(health['imageInputVersion'], 1)
         self.assertEqual([m['model'] for m in health['webSearch']['models']], ['qwen-4bit'])
-        self.assertEqual(health['limits']['contextTokens'], 40960)
+        self.assertEqual(health['limits']['contextTokens'], 102400)
         self.assertEqual((health['admission']['maxConcurrentRequests'],
                           health['admission']['maxWaitingRequests']), (5, 15))
         args = json.loads(args_file.read_text())
         self.assertEqual(args[0:2], ['serve', str(Path(self.env['QWEN_4BIT_ROOT']) / 'model')])
         for key, value in [('--served-model-name', 'qwen-4bit'), ('--kv-cache-dtype', 'fp8'),
-                           ('--max-model-len', '40960'), ('--max-num-seqs', '5'),
+                           ('--max-model-len', '102400'), ('--max-num-seqs', '5'),
                            ('--reasoning-parser', 'qwen3')]:
             self.assertEqual(args[args.index(key) + 1], value)
         self.assertEqual(json.loads(args[args.index('--limit-mm-per-prompt') + 1]), {'image': 1, 'video': 0})

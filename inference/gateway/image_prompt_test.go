@@ -163,7 +163,7 @@ func TestGenerateImageIsOfferedOnlyOnTheFourBitAliasWithTheSwitchOn(t *testing.T
 			upstream := &imageUpstream{stream: "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\ndata: [DONE]\n\n"}
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/v1/models" {
-					io.WriteString(w, `{"data":[{"id":"`+tc.config.Model+`","max_model_len":40960}]}`)
+					io.WriteString(w, `{"data":[{"id":"`+tc.config.Model+`","max_model_len":102400}]}`)
 					return
 				}
 				upstream.ServeHTTP(w, r)

@@ -84,7 +84,7 @@ class HTTPTests(unittest.TestCase):
                 body = {'ready': True, 'model': 'qwen-4bit', 'diagnosticsVersion': int(owner.diagnostics),
                         'imageInputVersion': 1, 'imageInput': {'maxBytes': 262144, 'mimeTypes': ['image/png']},
                         'admission': {'maxConcurrentRequests': 2},
-                        'limits': {'outputTokens': 10240, 'contextTokens': 40960}}
+                        'limits': {'outputTokens': 10240, 'contextTokens': 102400}}
                 if owner.adapter_fields:
                     body['adapterToggleAvailable'] = False
                 self.send_response(200)

@@ -49,7 +49,7 @@ The Go gateway deliberately tightens malformed-input and resource handling:
 it rejects invalid UTF-8 and lone Unicode surrogates before JSON conversion,
 including in otherwise ignored fields. It caps upstream JSON responses at
 4 MiB and complete buffered SSE events at 1 MiB on image/diagnostic streams.
-Request bodies remain capped at 640,000 bytes. Header reads are limited to five
+Request bodies remain capped at 1,600,000 bytes. Header reads are limited to five
 seconds and the HTTP header budget is 16 KiB; body reads and individual
 downstream writes have ten-second deadlines. JSON requests must use UTF-8.
 Only the exact documented route paths are served; trailing-slash variants
@@ -124,7 +124,7 @@ Per-account defaults remain 1 active, 1 waiting and 6 accepted/minute. Existing 
 
 `CHAT_DIAGNOSTICS_ENABLED=true` and an authenticated request with `X-Chat-Diagnostics: 1` enable version 1 `chat-trace` SSE chunks and a terminal `chat-trace-end`. The existing small summary header and timing events remain. Requests snapshot exact fitted payloads before send; phases are Chat, Planning 1–4 and Final answer. Records include allowed request fields, effective settings, model response text/tool calls, usage/finish reasons, actual tool arguments/results and bounded failure reasons. Binary image data is replaced by a placeholder while associated text remains exact. Credentials, cache salts and hidden reasoning fields are never captured. Diagnostics off creates no prompt snapshot.
 
-Each chunk has requestId, consecutive sequence, record number, data and last. Reassembled JSON contains phase, kind and payload. Data chunks are at most 4096 UTF-8 bytes and split only at Unicode boundaries; the encoded envelope stays below 32 KiB. Each request has a 32 MiB raw record budget (five 640 KB requests, conservative sixfold JSON escaping, response/evidence overhead). A limit produces explicit incomplete/trace_limit status instead of truncating a record. Failed downstream writes stop subsequent trace writes. Failed ordinary model HTTP requests preserve their HTTP failure status and return an optional bounded JSON trace carrier. Cancellation/disconnect may prevent terminal metadata delivery, so clients must label received partial traces incomplete.
+Each chunk has requestId, consecutive sequence, record number, data and last. Reassembled JSON contains phase, kind and payload. Data chunks are at most 4096 UTF-8 bytes and split only at Unicode boundaries; the encoded envelope stays below 32 KiB. Each request has a 64 MiB raw record budget (five 1,600,000-byte requests, conservative sixfold JSON escaping, response/evidence overhead). A limit produces explicit incomplete/trace_limit status instead of truncating a record. Failed downstream writes stop subsequent trace writes. Failed ordinary model HTTP requests preserve their HTTP failure status and return an optional bounded JSON trace carrier. Cancellation/disconnect may prevent terminal metadata delivery, so clients must label received partial traces incomplete.
 
 The native planner uses `min(2048, remaining - reserve)` per call, preserving aggregate completion accounting and `reserve=min(maximum/2,2048)` for final synthesis. Strict incomplete-tool rejection, call/context limits, quotas and deadlines remain enforced. Diagnostic final streams request and accept usage-only frames.
 

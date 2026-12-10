@@ -76,7 +76,7 @@ try {
   };
   const status = await (await fetch(base + '/api/status', { headers: { Cookie: cookie } })).json();
   assert.equal(status.mode, 'live'); assert.equal(status.ready, true);
-  assert.equal(status.limits.contextTokens, 40960);
+  assert.equal(status.limits.contextTokens, 102400);
   assert.equal(status.diagnosticsAvailable, true);
   for (const path of ['/api/images', '/api/images/job-1', '/api/images/job-1/image']) {
     assert.equal((await fetch(base + path, { headers: { Cookie: cookie } })).status, 404, 'GET ' + path);

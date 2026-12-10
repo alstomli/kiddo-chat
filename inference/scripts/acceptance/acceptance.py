@@ -472,7 +472,7 @@ def parse(argv=None):
     p.add_argument('--pod', required=True, help='RunPod Pod ID')
     p.add_argument('--concurrency', type=int, required=True, help='Engine MAX_NUM_SEQS and gateway active limit')
     p.add_argument('--waiting', type=int, help='Gateway waiting limit (default 3 x concurrency)')
-    p.add_argument('--context', type=int, default=40960)
+    p.add_argument('--context', type=int, default=102400)
     p.add_argument('--token-file', type=Path, help=f'Default .secrets/{RESULT_PREFIX}-chat-token')
     p.add_argument('--model-path', help=f'Tokenizer path on the Pod (default {MODEL_PATH})')
     p.add_argument('--run-dir', type=Path)

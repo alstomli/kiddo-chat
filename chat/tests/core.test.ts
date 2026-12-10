@@ -4,14 +4,12 @@ import { sameOrigin } from "../src/lib/auth";
 import { consumeCompletion, validateInput } from "../src/lib/protocol";
 import { completedHistory, parseConversations } from "../src/lib/storage";
 import { connectionConfig, readJson } from "../src/lib/server";
-import { DEFAULT_SETTINGS, SETTINGS_MAX, fitSettings, parseSettings, parseServerLimits, validateSettings, fitMessages, jsonBytes, gatewaySettings } from "../src/lib/chat-settings";
+import { DEFAULT_SETTINGS, SETTINGS_MAX, fitSettings, parseServerLimits, validateSettings, fitMessages, jsonBytes, gatewaySettings } from "../src/lib/chat-settings";
 process.env.CHAT_PASSWORD = "test-password-only-123456789";
 process.env.SESSION_SECRET = "test-signing-secret-" + "x".repeat(40);
 
-test("prefix reuse defaults on, persists off, and requires gateway support", () => {
-  assert.equal(parseSettings(null).reuseCachedPrefixes, true);
-  assert.equal(parseSettings('{"outputTokens":512}').reuseCachedPrefixes, true);
-  assert.equal(parseSettings('{"reuseCachedPrefixes":false}').reuseCachedPrefixes, false);
+test("prefix reuse defaults on, can be turned off, and requires gateway support", () => {
+  assert.equal(DEFAULT_SETTINGS.reuseCachedPrefixes, true);
   const settings = { ...DEFAULT_SETTINGS, reuseCachedPrefixes: false };
   assert.equal(validateInput({ messages: [{role: "user", content: "hello"}], settings }).settings.reuseCachedPrefixes, false);
   for (const value of ["false", 0, null]) assert.throws(() => validateSettings({ reuseCachedPrefixes: value }));
@@ -35,7 +33,7 @@ test("chat validation rejects role injection, broken histories and invalid gener
   assert.throws(() => validateInput({ messages: [{ role: "user", content: "Hello" }], max_tokens: 100000 }));
   assert.throws(() => validateInput({ messages: [{ role: "user", content: "Hello" }], temperature: NaN }));
   assert.throws(() => validateInput({ messages: [{ role: "user", content: " " }] }));
-  assert.equal(validateInput({ messages: [{ role: "user", content: "Hello" }] }).max_tokens, 7680);
+  assert.equal(validateInput({ messages: [{ role: "user", content: "Hello" }] }).max_tokens, 10240);
   assert.equal(validateInput({ messages: [{ role: "user", content: "Hello" }], max_tokens: 10240 }).max_tokens, 10240);
   assert.throws(() => validateInput({ messages: [{ role: "user", content: "Hello" }], max_tokens: 10241 }));
 });
@@ -55,7 +53,7 @@ test("request size limits apply even without Content-Length", async () => {
   const large = { text: "你".repeat(120000) };
   const accepted = new Request("http://localhost/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(large) });
   assert.deepEqual(await readJson(accepted), large);
-  const request = new Request("http://localhost/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "x".repeat(650000) }) });
+  const request = new Request("http://localhost/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "x".repeat(1600001) }) });
   await assert.rejects(readJson(request), /too large/);
   const padded = new Request("http://localhost/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: " ".repeat(1024) + "{}" });
   await assert.rejects(readJson(padded, () => 1024), /configured byte limit/);
@@ -92,10 +90,7 @@ test("production disables sample replies and requires an HTTPS gateway in the 4-
   }
 });
 
-test("settings recover from bad storage and fit a smaller connected model", () => {
-  assert.deepEqual(parseSettings("bad JSON"), DEFAULT_SETTINGS);
-  assert.deepEqual(parseSettings(null), DEFAULT_SETTINGS);
-  assert.equal(parseSettings(JSON.stringify({ outputTokens: 512 })).outputTokens, 512);
+test("settings fit a smaller connected model", () => {
   const fitted = fitSettings({ ...DEFAULT_SETTINGS, outputTokens: 100000 }, { ...SETTINGS_MAX, contextTokens: 4096 });
   assert.equal(fitted.contextTokens, 4096);
   assert.ok(fitted.outputTokens + fitted.safetyTokens < fitted.contextTokens);
@@ -103,11 +98,40 @@ test("settings recover from bad storage and fit a smaller connected model", () =
   assert.equal(parseServerLimits({ ...SETTINGS_MAX, contextTokens: 4096 }).contextTokens, 4096);
 });
 
+test("every setting defaults to its maximum at the 102,400 context limit", () => {
+  assert.deepEqual(DEFAULT_SETTINGS, SETTINGS_MAX);
+  assert.deepEqual({ ...SETTINGS_MAX }, { inputCharacters: 300000, outputTokens: 10240, contextTokens: 102400, historyMessages: 799,
+    historyBytes: 1450000, requestBytes: 1600000, timeoutSeconds: 2400, safetyTokens: 4096, reuseCachedPrefixes: true });
+  assert.deepEqual(validateSettings(undefined), SETTINGS_MAX);
+  assert.deepEqual(validateSettings(SETTINGS_MAX), SETTINGS_MAX);
+  assert.equal(validateSettings({ ...SETTINGS_MAX, contextTokens: 40961 }).contextTokens, 40961, "the old maximum plus one is now allowed");
+  assert.throws(() => validateSettings({ ...SETTINGS_MAX, outputTokens: 10240, safetyTokens: 4096, contextTokens: 14336 }), /leave room for input/);
+  assert.equal(validateSettings({ ...SETTINGS_MAX, contextTokens: 14337 }).contextTokens, 14337);
+});
+test("defaults are clipped to a gateway that reports a lower context limit", () => {
+  const old = parseServerLimits({ ...SETTINGS_MAX, contextTokens: 40960, inputCharacters: 120000, historyBytes: 580000, requestBytes: 640000 });
+  const fitted = fitSettings(DEFAULT_SETTINGS, old);
+  assert.equal(fitted.contextTokens, 40960); assert.equal(fitted.inputCharacters, 120000);
+  assert.equal(fitted.historyBytes, 580000); assert.equal(fitted.requestBytes, 640000);
+  assert.deepEqual(validateSettings(undefined, old), fitted);
+  assert.throws(() => validateSettings({ ...SETTINGS_MAX }, old));
+});
+test("omitted output budget and safety reserve fit the given context budget", () => {
+  const fitted = (given: object, limits = SETTINGS_MAX) => { const { outputTokens, safetyTokens } = validateSettings(given, limits); return [outputTokens, safetyTokens]; };
+  assert.deepEqual(fitted({ contextTokens: 8000 }), [3000, 2000]);
+  assert.deepEqual(fitted({ contextTokens: 256 }), [128, 64]);
+  assert.deepEqual(fitted({ contextTokens: 102400 }), [10240, 4096]);
+  assert.deepEqual(fitted({ contextTokens: 8000, outputTokens: 6000 }), [6000, 1999]);
+  assert.deepEqual(fitted({ contextTokens: 8000, safetyTokens: 500 }), [7499, 500]);
+  assert.deepEqual(fitted({}, { ...SETTINGS_MAX, contextTokens: 8000 }), [3000, 2000]);
+  assert.throws(() => validateSettings({ contextTokens: 8000, outputTokens: 10240 }), /leave room for input/);
+  assert.throws(() => validateSettings({ contextTokens: 8000, safetyTokens: 4096, outputTokens: 4000 }), /leave room for input/);
+});
 test("backend validates all settings and rejects contradictory budgets", () => {
-  const settings = { ...DEFAULT_SETTINGS, contextTokens: 2048, outputTokens: 512, inputCharacters: 10 };
+  const settings = { ...DEFAULT_SETTINGS, contextTokens: 2048, outputTokens: 512, safetyTokens: 32, inputCharacters: 10 };
   assert.equal(validateInput({ messages: [{ role: "user", content: "Hello" }], settings }).max_tokens, 512);
   assert.throws(() => validateSettings({ ...settings, contextTokens: 512 }));
-  for (const [key, value] of Object.entries({ inputCharacters: 0, outputTokens: 10241, contextTokens: 40961, historyMessages: 800, historyBytes: 580001, requestBytes: 640001, timeoutSeconds: 2401, safetyTokens: -1 }))
+  for (const [key, value] of Object.entries({ inputCharacters: 0, outputTokens: 10241, contextTokens: 102401, historyMessages: 800, historyBytes: 1450001, requestBytes: 1600001, timeoutSeconds: 2401, safetyTokens: -1 }))
     assert.throws(() => validateSettings({ ...settings, [key]: value }));
   assert.throws(() => validateSettings({ ...settings, timeoutSeconds: 1.5 }));
   assert.throws(() => validateSettings({ ...settings, outputTokens: "512" }));

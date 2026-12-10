@@ -46,7 +46,7 @@ class FakeModel(ThreadingHTTPServer):
         self.calls = []
         self.lock = threading.Lock()
         self.mode = None
-        self.capacity = 40960
+        self.capacity = 102400
         self.closed = threading.Event()
         self.started = threading.Event()
 
@@ -114,7 +114,7 @@ class ModelHandler(BaseHTTPRequestHandler):
                 return self.reply({'error': 'SECRET tokenizer'}, 500)
             if self.server.mode == 'bad-count':
                 return self.reply({'count': True})
-            count = 50000 if len(body['messages']) > 2 or prompt == 'oversized' else 100
+            count = 100000 if len(body['messages']) > 2 or prompt == 'oversized' else 100
             return self.reply({'count': count})
         if self.path != '/v1/chat/completions':
             return self.reply({}, 404)
@@ -169,7 +169,7 @@ class RunningGateway:
         # select real services or reveal credentials in this local harness.
         env.update(CHAT_TOKEN_FILE=str(token_path), CHAT_HOST='127.0.0.1', CHAT_PORT=str(self.port),
             VLLM_PORT=str(self.model.server_port), VLLM_API_KEY=UPSTREAM_KEY,
-            MAX_MODEL_LEN='40960', MAX_NUM_SEQS=str(capacity),
+            MAX_MODEL_LEN='102400', MAX_NUM_SEQS=str(capacity),
             CHAT_MAX_CONCURRENT=str(capacity), CHAT_MAX_WAITING=str(queue), CHAT_RATE_LIMIT_PER_MINUTE=str(rate),
             CHAT_IMAGE_INPUT_ENABLED=str(image).lower(), CHAT_DIAGNOSTICS_ENABLED=str(diagnostics).lower(),
             CHAT_REQUIRE_USER_ID=str(identity).lower(), CHAT_USER_MAX_CONCURRENT='1',
@@ -319,12 +319,12 @@ class GatewayContractTests(unittest.TestCase):
                         json.dumps(request_body()).replace('128', '128.0').encode()):
                 self.check(gateways, raw=raw, status=400)
             self.check(gateways, headers=[('Content-Type', 'text/plain')], status=415)
-            self.check(gateways, raw=b' ' * 640001, status=413)
+            self.check(gateways, raw=b' ' * 1600001, status=413)
 
     def test_utf16_and_request_limits(self):
         with self.gateways() as gateways:
             for body in (request_body('😀', settings={'outputTokens': 128, 'inputCharacters': 1}),
-                         request_body('x' * 120001), request_body('x' * 200, settings={'outputTokens': 128, 'historyBytes': 128})):
+                         request_body('x' * 300001), request_body('x' * 200, settings={'outputTokens': 128, 'historyBytes': 128})):
                 self.check(gateways, body=body, status=400)
             self.check(gateways, body=request_body('x' * 1100, settings={'outputTokens': 128, 'requestBytes': 1024}), status=413)
             self.check(gateways, body=request_body('😀', settings={'outputTokens': 128, 'inputCharacters': 2}))

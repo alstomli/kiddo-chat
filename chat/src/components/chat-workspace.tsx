@@ -13,7 +13,7 @@ import { ImageCard } from "@/components/image-card";
 import { useImageJobs } from "@/lib/use-image-jobs";
 import { newPicture } from "@/lib/generated-image";
 import type { ImagePromptEvent } from "@/lib/image-generation";
-import { DEFAULT_SETTINGS, SETTINGS_MAX, SETTINGS_KEY, MODEL_SETTINGS_KEY, parseModelSettings, storedModelSettings, fitMessages, jsonBytes, type ChatSettings } from "@/lib/chat-settings";
+import { DEFAULT_SETTINGS, SETTINGS_MAX, fitMessages, jsonBytes, type ChatSettings } from "@/lib/chat-settings";
 import { settingsForAccess } from "@/lib/settings-access";
 import { consumeCompletion } from "@/lib/protocol";
 import { WEB_SEARCH_HEADER, WEB_SEARCH_UNAVAILABLE, parseWebMetadata, webSearchUsable, type WebStatus } from "@/lib/web-search";
@@ -27,6 +27,7 @@ import { browserAuth } from "@/lib/supabase/browser";
 import { accountStorageKey } from "@/lib/account-storage";
 import { MODEL } from "@/lib/models";
 import { removeGeneratedImagesFromBrowser } from "@/lib/image-cleanup";
+import { clearSavedAdvancedSettings, restoreTemperature, saveTemperature } from "@/lib/saved-settings";
 import { initialConnection, statusRequests as connectionStatusRequests, updateConnection } from "@/lib/model-status";
 const starters = [
   { icon: Feather, label: "Find the right words", text: "Help me write a thoughtful email to reconnect with an old colleague. Keep it warm and natural.", caption: "A first draft, a fresh perspective" },
@@ -40,8 +41,6 @@ const logo = <span className="qwen-symbol" aria-hidden="true">✳</span>;
 export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }: { userId: string; email: string; canUseAdvancedSettings: boolean }) {
   const [authenticated, setAuthenticated] = useState(true);
   const storageKey = accountStorageKey(STORAGE_KEY, userId);
-  const settingsKey = accountStorageKey(SETTINGS_KEY, userId);
-  const modelSettingsKey = accountStorageKey(MODEL_SETTINGS_KEY, userId);
   const [chats, setChats] = useState<Conversation[]>([]); const [loaded, setLoaded] = useState(false);
   const legacyIds = useRef(new Set<string>());
   const legacySnapshot = useRef<Conversation[] | null>(null);
@@ -109,10 +108,9 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
     try { const stored = parseConversations(localStorage.getItem(storageKey)); legacyIds.current = new Set(stored.map(chat => chat.id)); setChats(stored); setActiveId(stored[0]?.id ?? null); setDiagnosticRecords([]); setDiagnosticsEnabled(false); setHistoryNotice(localStorage.getItem(accountStorageKey(HISTORY_NOTICE_KEY, userId)) !== "dismissed"); }
     catch { setToast("Your browser couldn't load saved conversations."); }
     try {
-      const raw = localStorage.getItem(settingsKey);
-      setPreferences(canUseAdvancedSettings ? parseModelSettings(localStorage.getItem(modelSettingsKey)) : { ...DEFAULT_SETTINGS });
-      const temperature = JSON.parse(raw ?? "null")?.temperature;
-      if (typeof temperature === "number" && Number.isFinite(temperature) && temperature >= 0 && temperature <= 1.5) setTemperature(temperature);
+      clearSavedAdvancedSettings(userId);
+      const restored = restoreTemperature(userId);
+      if (restored !== undefined) setTemperature(restored);
     } catch { setToast("Your browser couldn't load saved settings."); }
     setLoaded(true);
   }, [authenticated]);
@@ -126,11 +124,10 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
   useEffect(() => {
     if (!loaded || !authenticated) return;
     try {
-      if (canUseAdvancedSettings) localStorage.setItem(modelSettingsKey, JSON.stringify(storedModelSettings(preferences)));
-      localStorage.setItem(settingsKey, JSON.stringify({ temperature }));
+      saveTemperature(userId, temperature);
     }
     catch { setToast("Your browser couldn't save settings. They will only apply in this tab."); }
-  }, [preferences, temperature, loaded, authenticated, canUseAdvancedSettings]);
+  }, [temperature, loaded, authenticated]);
   useEffect(() => {
     if (!authenticated || !loaded) return;
     setConnection(initialConnection());
@@ -513,7 +510,7 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
       diagnosticsEnabled={diagnosticsEnabled} onDiagnosticsChange={enabled => { if (canUseAdvancedSettings) setDiagnosticsEnabled(enabled); }}
       onRefresh={() => { void statusRequests.current?.refresh(); }}
       onApply={next => { if (canUseAdvancedSettings) { setPreferences(next); setToast(`${MODEL.label} settings saved.`); } }}/>
-      {canUseAdvancedSettings && diagnosticRecords.length > 0 && <div className="diagnostic-session"><p className="settings-help">{diagnosticRecords.length} diagnostic records in this session (latest 100 summaries; full traces up to 8 requests / 96 MiB including UTF-8 and UTF-16 accounting; older traces visibly evicted). Reloading or signing out clears them.</p><button type="button" className="secondary-button" onClick={() => exportDiagnostics(diagnosticRecords)}>Export session CSV</button></div>}
+      {canUseAdvancedSettings && diagnosticRecords.length > 0 && <div className="diagnostic-session"><p className="settings-help">{diagnosticRecords.length} diagnostic records in this session (latest 100 summaries; full traces up to 8 requests / 192 MiB including UTF-8 and UTF-16 accounting; older traces visibly evicted). Reloading or signing out clears them.</p><button type="button" className="secondary-button" onClick={() => exportDiagnostics(diagnosticRecords)}>Export session CSV</button></div>}
       <section className="history-settings" aria-label="Chat history"><h3>Chat history</h3><p className="settings-help">New chats sync across devices. Cloud history keeps up to 50 chats or 2,000,000 UTF-8 bytes of text and chat details. Chats with the oldest last message are removed when full, except the chat being saved. Older browser conversations stay local, including future replies.</p><p className="settings-help">Text syncs. Attached image files aren’t kept in history and aren’t included in exports. Export a copy before deleting or reaching the limit.</p><div className="history-export-actions"><button className="secondary-button" disabled={exporting || !chats.length} onClick={() => { void downloadHistory("json", true); }}>Export JSON</button><button className="secondary-button" disabled={exporting || !chats.length} onClick={() => { void downloadHistory("md", true); }}>Export Markdown</button></div>{active && <div className="history-export-actions"><button className="secondary-button" disabled={exporting} onClick={() => { void downloadHistory("json"); }}>Export this chat as JSON</button><button className="secondary-button" disabled={exporting} onClick={() => { void downloadHistory("md"); }}>Export this chat as Markdown</button></div>}{hasPending && <p className="settings-help">A change is waiting to sync. <button className="secondary-button" onClick={() => { void cloud?.retry(); }}>Retry sync</button></p>}</section><p className="settings-footnote">In live mode, messages you send are processed by your model. Older messages may be omitted to fit its context.</p><button className="signout-button" onClick={logout}><LogOut size={16}/> Sign out</button></>}</div></div>}
   </div>;
 }
