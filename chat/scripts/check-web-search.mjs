@@ -9,7 +9,7 @@ const { chromium } = await import(process.env.CHAT_TEST_PLAYWRIGHT ? pathToFileU
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const screenshots = resolve(root, process.env.CHAT_TEST_SCREENSHOT_DIR ?? '../images-in-chat/web-search');
 const base = 'http://127.0.0.1:3002', token = 'local-web-fixture-credential-'.repeat(3);
-const limits = { inputCharacters:120000, outputTokens:10240, contextTokens:40960, historyMessages:799, historyBytes:580000, requestBytes:640000, timeoutSeconds:2400, safetyTokens:4096, reuseCachedPrefixes:true };
+const limits = { inputCharacters:300000, outputTokens:10240, contextTokens:102400, historyMessages:799, historyBytes:1450000, requestBytes:1600000, timeoutSeconds:2400, safetyTokens:4096, reuseCachedPrefixes:true };
 const requests = []; let behavior = 'success'; let disconnected = false;
 const source = { sourceId:'S1', title:'Fixture source', url:'https://example.com/web-fixture', retrievedAt:'2026-11-10T13:00:00Z', evidenceKind:'page' };
 const gateway = createServer(async (req, res) => {
