@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CloudHistoryStore, historyMarkdown } from "../src/lib/cloud-history";
-import type { GeneratedImage } from "../src/lib/generated-image";
+import { isImageSeed, newPicture, type GeneratedImage } from "../src/lib/generated-image";
 import { isRecord } from "../src/lib/narrowing";
 import { parseConversations, type Conversation, type Message } from "../src/lib/storage";
 
@@ -47,4 +47,14 @@ test("the Markdown export writes the image prompt and size of an image message, 
   const markdown = historyMarkdown([pictureChat()]);
   assert.match(markdown, /Here is your fox\.\n\n\[Picture, 832 × 1216: A paper-cut fox, jianzhi style; picture not included\]/);
   assert.doesNotMatch(markdown, /base64|job-1/);
+});
+
+test("a new picture message carries a seed from the moment it is created, so Show again always redraws the same picture", () => {
+  const imagePrompt = { version: 1 as const, prompt: "A paper-cut fox, jianzhi style", width: 832, height: 1216 };
+  assert.deepEqual(newPicture(imagePrompt, () => 7), { version: 3, prompt: "A paper-cut fox, jianzhi style", width: 832, height: 1216, seed: 7 });
+  const seeds = Array.from({ length: 20 }, () => newPicture(imagePrompt).seed);
+  assert.ok(seeds.every(isImageSeed), "browser-chosen seeds are valid image model seeds");
+  assert.ok(new Set(seeds).size > 1, "each picture gets its own seed");
+  const [reloaded] = parseConversations(JSON.stringify([pictureChat(newPicture(imagePrompt, () => 4294967295))]));
+  assert.equal(reloaded.messages[1].generatedImage?.seed, 4294967295, "the seed is saved with the message before any job exists");
 });

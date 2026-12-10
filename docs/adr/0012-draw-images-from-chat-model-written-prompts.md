@@ -8,7 +8,7 @@ Supersedes the retired [0003](0003-generate-images-with-flux2-dev-behind-a-dedic
 
 People ask for pictures in ordinary conversation on the `4bit` profile. The chat model decides that a message is an image request by calling a `generate_image` tool in the gateway, and writes the image prompt itself from the whole conversation; an attached photo is described in words, never sent to the image model. The gateway ends its reply with a short line and the image prompt, and never talks to RunPod. The Next.js server submits the image prompt to the FLUX.1-dev endpoint `flux_dev_worker_v2`, owned by the separate RunPodSLSProj project, and the browser polls a Next.js status route until the picture arrives. The endpoint is used unchanged, including its always-loaded jianzhi paper-cut adapter.
 
-Picture bytes are never stored. Cloud history keeps the image prompt, size and a seed that the Next.js server chooses before submitting; **Show again** draws the same picture again from them. There are no usage limits and no content rules: Kiddo Chat is for adults, and the endpoint's two-worker cap bounds spend.
+Picture bytes are never stored. Cloud history keeps the image prompt, size and a seed that the browser chooses when it creates the image message and saves with it at once; **Show again** draws the same picture again from them. There are no usage limits and no content rules: Kiddo Chat is for adults, and the endpoint's two-worker cap bounds spend.
 
 ## Considered Options
 
@@ -25,4 +25,3 @@ Picture bytes are never stored. Cloud history keeps the image prompt, size and a
 - The adapter may tint every picture toward a paper-cut look; the chat model may use the trigger words "jianzhi style" when someone asks for paper-cut.
 - Image-to-image editing (for example FLUX.1 Kontext) needs changes in RunPodSLSProj and is a separate decision.
 - **Show again** spends one GPU run each time. Nothing retries on its own.
-- A message saved before the image model accepted its job has no seed. **Show again** then lets the server choose one and saves it, so that picture may differ from the one first asked for.

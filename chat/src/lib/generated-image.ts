@@ -1,4 +1,4 @@
-import { MAX_IMAGE_SEED, imagePromptText, imageSizeAllowed, jobIdPattern } from "./image-generation";
+import { MAX_IMAGE_SEED, imagePromptText, imageSizeAllowed, jobIdPattern, type ImagePrompt } from "./image-generation";
 import { hasOnlyKeys, isRecord } from "./narrowing";
 
 export const GENERATED_IMAGE_VERSION = 3;
@@ -6,6 +6,14 @@ export type GeneratedImage = { version: typeof GENERATED_IMAGE_VERSION; prompt: 
 
 export const isImageSeed = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_IMAGE_SEED;
+
+// Any 32-bit unsigned value is a valid image model seed.
+const randomImageSeed = () => globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
+
+/** The picture metadata of a new image message. Its seed is chosen here, before any job exists, so the message can be saved with it at once. */
+export function newPicture({ prompt, width, height }: ImagePrompt, seed: () => number = randomImageSeed): GeneratedImage {
+  return { version: GENERATED_IMAGE_VERSION, prompt, width, height, seed: seed() };
+}
 
 export function parseGeneratedImage(value: unknown): GeneratedImage | undefined {
   if (!isRecord(value) || value.version !== GENERATED_IMAGE_VERSION || !hasOnlyKeys(value, ["version", "prompt", "width", "height", "seed", "jobId"])) return undefined;

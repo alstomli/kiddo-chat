@@ -11,7 +11,7 @@ import { ModelSettingsPanel } from "@/components/model-settings-panel";
 import { citationPlugin, WebSources } from "@/components/web-sources";
 import { ImageCard } from "@/components/image-card";
 import { useImageJobs } from "@/lib/use-image-jobs";
-import { GENERATED_IMAGE_VERSION, type GeneratedImage } from "@/lib/generated-image";
+import { newPicture } from "@/lib/generated-image";
 import type { ImagePrompt } from "@/lib/image-generation";
 import { DEFAULT_SETTINGS, SETTINGS_MAX, SETTINGS_KEY, MODEL_SETTINGS_KEY, parseModelSettings, storedModelSettings, fitMessages, jsonBytes, type ChatSettings } from "@/lib/chat-settings";
 import { settingsForAccess } from "@/lib/settings-access";
@@ -314,7 +314,7 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
       if (captureDiagnostic) patchBrowserTiming(responseId, { completionMs: performance.now() - submitted });
       if (captureDiagnostic) patchDiagnostic(responseId, { status: "completed" });
       if (imagePrompt) {
-        const generatedImage: GeneratedImage = { version: GENERATED_IMAGE_VERSION, prompt: imagePrompt.prompt, width: imagePrompt.width, height: imagePrompt.height };
+        const generatedImage = newPicture(imagePrompt);
         updateMessage(id, responseId, { state: "complete", generatedImage });
         imageJobs.start(responseId, generatedImage);
       } else updateMessage(id, responseId, { state: "complete" });

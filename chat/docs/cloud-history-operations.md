@@ -406,8 +406,8 @@ cloud row already holds that save, and the browser copy can be exported with
 
 `202612100001_picture_history.sql` lets cloud history keep pictures as version 3
 of the `generatedImage` metadata on an assistant message: the image prompt, the
-size, and the seed and job ID once the image model has accepted the job
-([ADR 0012](../../docs/adr/0012-draw-images-from-chat-model-written-prompts.md)).
+size, the seed the browser chose when it created the message, and the job ID once
+the image model has accepted the job ([ADR 0012](../../docs/adr/0012-draw-images-from-chat-model-written-prompts.md)).
 Picture bytes are never saved.
 
 - The cleaner keeps exactly `version`, `prompt`, `width`, `height`, `seed` and
@@ -439,7 +439,6 @@ new app saves one.
 
 **Show again.** After a reload no picture is in memory, so the card shows the
 image prompt and a **Show again** button. A click submits one new job with the
-saved prompt, size and seed, and draws the same picture. If the tab closed before
-the image model accepted the first job, the message has no seed: Show again then
-lets the Next.js server choose one, so the picture may differ from the one first
-asked for, and that seed is saved for the next Show again.
+saved prompt, size and seed, and draws the same picture. The seed is saved with the
+message before the first job is submitted, so this holds even if the tab closed
+before the image model accepted that job.
