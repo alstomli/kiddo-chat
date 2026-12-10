@@ -2,6 +2,7 @@ import { buildInvalidRecord } from "../src/lib/shared/invalid-record";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { SETTINGS_MAX } from "../src/lib/chat-settings";
 import { MAX_TRACE_BYTES, parseFailureTrace, traceEventReader, validatedTraceStream, type TraceEntry, type TraceUpdate } from "../src/lib/request-trace";
 import { retainDiagnostics, type DiagnosticRecord } from "../src/lib/diagnostics";
 import { consumeCompletion } from "../src/lib/protocol";
@@ -46,7 +47,8 @@ test("failure carriers preserve exact prompts with bounded expected IDs and no p
   assert.throws(()=>parseFailureTrace(value,"b".repeat(32)));
   assert.throws(()=>parseFailureTrace({...value,records:[{...request("synthetic"),payload:{sent:{reasoning_content:"private"}}}]},id));
   const reader=traceEventReader(id); assert.throws(()=>reader.read("chat-trace",{version:1,requestId:id,sequence:1,record:1,data:"x".repeat(4097),last:false}));
-  assert.equal(MAX_TRACE_BYTES,33554432);
+  assert.equal(MAX_TRACE_BYTES,67108864);
+  const worstJsonEscaping=6,requestsPerTrace=5;assert.ok(MAX_TRACE_BYTES>=requestsPerTrace*SETTINGS_MAX.requestBytes*worstJsonEscaping,"a trace must hold five maximum-size requests with sixfold JSON escaping");
 });
 test("trace retention clears evicted partial text and never enters summary CSV or chat storage",()=>{
   const records=Array.from({length:9},(_,i)=>buildInvalidRecord<DiagnosticRecord>({id:String(i),trace:{version:1,requestId:id,records:[request("private sentinel")],partial:"private partial",bytes:10,complete:false,reason:"incomplete"}}));

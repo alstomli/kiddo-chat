@@ -4,8 +4,6 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { SETTINGS_MAX } from '../src/lib/chat-settings';
 
-// The Chat app refuses settings above its maximums and the gateway refuses settings above its own;
-// if either side's maximums move alone, a request one side allows is refused by the other.
 const validation = readFileSync(join(import.meta.dirname, '..', '..', 'inference', 'gateway', 'validation.go'), 'utf8');
 
 function goSettingsMaximums() {
@@ -22,5 +20,5 @@ function goSettingsMaximums() {
 
 test('the gateway and the Chat app agree on every settings maximum', () => {
   const { reuseCachedPrefixes: _reuse, ...chatMaximums } = SETTINGS_MAX;
-  assert.deepEqual(goSettingsMaximums(), chatMaximums);
+  assert.deepEqual(goSettingsMaximums(), chatMaximums, 'a request one side allows would be refused by the other');
 });

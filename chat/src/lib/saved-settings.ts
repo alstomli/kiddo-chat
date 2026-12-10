@@ -1,14 +1,16 @@
 import { accountStorageKey } from "./account-storage";
-import { MODEL_SETTINGS_KEY, SETTINGS_KEY } from "./chat-settings";
+import { MODEL_SETTINGS_KEY as LEGACY_ADVANCED_SETTINGS_KEY, SETTINGS_KEY } from "./chat-settings";
 
-// Advanced settings are no longer saved, so only temperature has a browser key.
-// MODEL_SETTINGS_KEY survives here only so the old saved value can be removed.
 type Reader = Pick<Storage, "getItem">;
 type Writer = Pick<Storage, "setItem">;
 type Remover = Pick<Storage, "removeItem">;
 
-export function clearSavedAdvancedSettings(userId: string, storage: Remover | undefined = globalThis.localStorage): void {
-  try { storage?.removeItem(accountStorageKey(MODEL_SETTINGS_KEY, userId)); } catch { /* storage may be blocked; the old value is harmless */ }
+function bestEffort(action: () => void): void {
+  try { action(); } catch { return; }
+}
+
+export function clearSavedAdvancedSettings(userId: string, storage: Remover = localStorage): void {
+  bestEffort(() => storage.removeItem(accountStorageKey(LEGACY_ADVANCED_SETTINGS_KEY, userId)));
 }
 
 export function restoreTemperature(userId: string, storage: Reader = localStorage): number | undefined {

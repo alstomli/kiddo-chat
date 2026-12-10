@@ -52,7 +52,7 @@ func TestSettingsRejectUnknownAndExplicitNull(t *testing.T) {
 		}
 	}
 	s, e := validateSettings(nil, false, 8192)
-	if e != nil || s.ints["outputTokens"] != 4095 {
+	if e != nil || s.ints["outputTokens"] != 3072 || s.ints["safetyTokens"] != 2048 {
 		t.Fatalf("adaptive default: %+v %v", s, e)
 	}
 	if _, e := validateDocs([]any{map[string]any{"heading": "h", "passage": strings.Repeat("😀", 901)}}); e == nil {

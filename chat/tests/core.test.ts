@@ -116,6 +116,17 @@ test("defaults are clipped to a gateway that reports a lower context limit", () 
   assert.deepEqual(validateSettings(undefined, old), fitted);
   assert.throws(() => validateSettings({ ...SETTINGS_MAX }, old));
 });
+test("omitted output budget and safety reserve fit the given context budget", () => {
+  const fitted = (given: object, limits = SETTINGS_MAX) => { const { outputTokens, safetyTokens } = validateSettings(given, limits); return [outputTokens, safetyTokens]; };
+  assert.deepEqual(fitted({ contextTokens: 8000 }), [3000, 2000]);
+  assert.deepEqual(fitted({ contextTokens: 256 }), [128, 64]);
+  assert.deepEqual(fitted({ contextTokens: 102400 }), [10240, 4096]);
+  assert.deepEqual(fitted({ contextTokens: 8000, outputTokens: 6000 }), [6000, 1999]);
+  assert.deepEqual(fitted({ contextTokens: 8000, safetyTokens: 500 }), [7499, 500]);
+  assert.deepEqual(fitted({}, { ...SETTINGS_MAX, contextTokens: 8000 }), [3000, 2000]);
+  assert.throws(() => validateSettings({ contextTokens: 8000, outputTokens: 10240 }), /leave room for input/);
+  assert.throws(() => validateSettings({ contextTokens: 8000, safetyTokens: 4096, outputTokens: 4000 }), /leave room for input/);
+});
 test("backend validates all settings and rejects contradictory budgets", () => {
   const settings = { ...DEFAULT_SETTINGS, contextTokens: 2048, outputTokens: 512, safetyTokens: 32, inputCharacters: 10 };
   assert.equal(validateInput({ messages: [{ role: "user", content: "Hello" }], settings }).max_tokens, 512);

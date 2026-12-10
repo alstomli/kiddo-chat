@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -128,5 +129,38 @@ func TestRequestsWithoutSettingsGetTheMaximums(t *testing.T) {
 	}
 	if s, e := validateSettings(nil, false, 65536); e != nil || s.ints["contextTokens"] != 65536 {
 		t.Fatalf("engine below the limit: %v %v", s.ints, e)
+	}
+}
+
+func TestOmittedBudgetsFitTheGivenContext(t *testing.T) {
+	number := func(n int) json.Number { return json.Number(strconv.Itoa(n)) }
+	for _, tc := range []struct {
+		name                   string
+		given                  map[string]any
+		limit                  int
+		wantOutput, wantSafety int
+	}{
+		{"context 8000", map[string]any{"contextTokens": number(8000)}, 102400, 3000, 2000},
+		{"context 256", map[string]any{"contextTokens": number(256)}, 102400, 128, 64},
+		{"context at the limit", map[string]any{"contextTokens": number(102400)}, 102400, 10240, 4096},
+		{"safety omitted beside an output budget", map[string]any{"contextTokens": number(8000), "outputTokens": number(6000)}, 102400, 6000, 1999},
+		{"output omitted beside a safety reserve", map[string]any{"contextTokens": number(8000), "safetyTokens": number(500)}, 102400, 7499, 500},
+		{"no context given on a small engine", map[string]any{}, 8000, 3000, 2000},
+	} {
+		s, e := validateSettings(tc.given, true, tc.limit)
+		if e != nil {
+			t.Fatal(tc.name, e)
+		}
+		if s.ints["outputTokens"] != tc.wantOutput || s.ints["safetyTokens"] != tc.wantSafety {
+			t.Fatalf("%s: output %d safety %d, want %d and %d", tc.name, s.ints["outputTokens"], s.ints["safetyTokens"], tc.wantOutput, tc.wantSafety)
+		}
+	}
+	for name, given := range map[string]map[string]any{
+		"explicit output above the context": {"contextTokens": number(8000), "outputTokens": number(10240)},
+		"explicit budgets leaving no input": {"contextTokens": number(8000), "safetyTokens": number(4096), "outputTokens": number(4000)},
+	} {
+		if _, e := validateSettings(given, true, 102400); e == nil {
+			t.Fatal(name, "must still be refused")
+		}
 	}
 }

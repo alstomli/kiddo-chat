@@ -7,9 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-// Five fitted requests of up to 640KB, JSON escaping (up to 6x), plus
-// bounded model output/evidence. Exceeding this budget is explicit, never truncation.
-const maxTraceBytes = 32 * 1024 * 1024
+const maxTraceBytes = 64 * 1024 * 1024
 const traceChunkBytes = 4096
 
 type traceState struct {
