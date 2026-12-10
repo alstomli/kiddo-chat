@@ -25,3 +25,4 @@ Picture bytes are never stored. Cloud history keeps the image prompt, size and a
 - The adapter may tint every picture toward a paper-cut look; the chat model may use the trigger words "jianzhi style" when someone asks for paper-cut.
 - Image-to-image editing (for example FLUX.1 Kontext) needs changes in RunPodSLSProj and is a separate decision.
 - **Show again** spends one GPU run each time. Nothing retries on its own.
+- A message saved before the image model accepted its job has no seed. **Show again** then lets the server choose one and saves it, so that picture may differ from the one first asked for.

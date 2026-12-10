@@ -14,7 +14,7 @@ export type ImageJobsDeps<Handle> = {
   cancel: (handle: Handle) => void;
   now: () => number;
   onChange: (jobs: ReadonlyMap<string, ImageJob>) => void;
-  onSeed?: (id: string, seed: number) => void;
+  onSubmitted?: (id: string, submission: { seed: number; jobId: string }) => void;
 };
 const PICTURE_DATA_URL = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/;
 
@@ -58,12 +58,12 @@ export class ImageJobs<Handle> {
     this.set(id, { status: "submitting", submittedAt });
     try {
       const response = await this.deps.fetch("/api/image", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: request.prompt, width: request.width, height: request.height }) });
+        body: JSON.stringify({ prompt: request.prompt, width: request.width, height: request.height, seed: request.seed }) });
       const body = await replyJson(response);
       if (!response.ok || !isRecord(body) || typeof body.jobId !== "string" || !Number.isSafeInteger(body.seed)) throw new Error("Submission refused.");
       const seed = Number(body.seed);
       this.set(id, { status: "waiting", jobId: body.jobId, seed, submittedAt });
-      this.deps.onSeed?.(id, seed);
+      this.deps.onSubmitted?.(id, { seed, jobId: body.jobId });
       this.schedulePoll(id);
     } catch { this.set(id, { status: "failed", submittedAt }); }
   }

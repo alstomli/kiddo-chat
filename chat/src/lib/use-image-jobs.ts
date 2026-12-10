@@ -2,11 +2,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ImageJobs, type ImageJob, type PictureRequest } from "./image-jobs";
 
-export function useImageJobs(onSeed: (messageId: string, seed: number) => void) {
+export function useImageJobs(onSubmitted: (messageId: string, submission: { seed: number; jobId: string }) => void) {
   const [jobs, setJobs] = useState<ReadonlyMap<string, ImageJob>>(() => new Map());
   const runner = useRef<ImageJobs<ReturnType<typeof setTimeout>> | null>(null);
-  const seedListener = useRef(onSeed);
-  useEffect(() => { seedListener.current = onSeed; }, [onSeed]);
+  const submissionListener = useRef(onSubmitted);
+  useEffect(() => { submissionListener.current = onSubmitted; }, [onSubmitted]);
   useEffect(() => {
     const current = new ImageJobs({
       fetch: (...args) => fetch(...args),
@@ -14,7 +14,7 @@ export function useImageJobs(onSeed: (messageId: string, seed: number) => void) 
       cancel: handle => clearTimeout(handle),
       now: () => Date.now(),
       onChange: setJobs,
-      onSeed: (id, seed) => seedListener.current(id, seed),
+      onSubmitted: (id, submission) => submissionListener.current(id, submission),
     });
     runner.current = current;
     return () => { current.dispose(); if (runner.current === current) runner.current = null; };

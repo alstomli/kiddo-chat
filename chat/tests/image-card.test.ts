@@ -3,15 +3,14 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ImageCard } from "../src/components/image-card";
-import { parseConversations, type Message } from "../src/lib/storage";
-import { cloudPayload } from "../src/lib/cloud-history";
+import type { GeneratedImage } from "../src/lib/generated-image";
 import { IMAGE_JOB_DEADLINE_MS, IMAGE_POLL_INTERVAL_MS, ImageJobs, type ImageJob } from "../src/lib/image-jobs";
 
 const picture = { prompt: "A paper-cut fox, jianzhi style", width: 1024, height: 1024 };
 
 function harness(replies: Record<string, Array<() => Response | Promise<Response>>>) {
   let clock = 1_000_000; const timers: { at: number; run: () => void }[] = []; const requests: { url: string; body?: unknown }[] = [];
-  let latest: ReadonlyMap<string, ImageJob> = new Map(); const seeds: [string, number][] = [];
+  let latest: ReadonlyMap<string, ImageJob> = new Map(); const submissions: [string, { seed: number; jobId: string }][] = [];
   const jobs = new ImageJobs({
     fetch: async (...[url, init]: Parameters<typeof fetch>) => {
       const key = String(url).startsWith("/api/image/status") ? "status" : String(url);
@@ -23,7 +22,7 @@ function harness(replies: Record<string, Array<() => Response | Promise<Response
     cancel: handle => { const index = timers.findIndex(timer => timer === handle); if (index >= 0) timers.splice(index, 1); },
     now: () => clock,
     onChange: jobs => { latest = jobs; },
-    onSeed: (id, seed) => seeds.push([id, seed]),
+    onSubmitted: (id, submission) => submissions.push([id, submission]),
   });
   const settle = () => new Promise(resolve => setImmediate(resolve));
   async function advance(ms: number) {
@@ -33,7 +32,7 @@ function harness(replies: Record<string, Array<() => Response | Promise<Response
       await settle(); await settle();
     }
   }
-  return { jobs, requests, seeds, advance, settle, get latest() { return latest; }, get elapsed() { return clock - 1_000_000; }, get pending() { return timers.length; } };
+  return { jobs, requests, submissions, advance, settle, get latest() { return latest; }, get elapsed() { return clock - 1_000_000; }, get pending() { return timers.length; } };
 }
 const submitted = () => Response.json({ jobId: "job-1", seed: 42 });
 const state = (status: string, extra = {}) => () => Response.json({ status, ...extra });
@@ -43,7 +42,7 @@ test("a picture moves from waiting for GPU to drawing to done, polling every few
   h.jobs.start("m1", picture); await h.settle(); await h.settle();
   assert.deepEqual(h.requests[0], { url: "/api/image", body: picture });
   assert.equal(h.latest.get("m1")?.status, "waiting");
-  assert.deepEqual(h.seeds, [["m1", 42]], "the seed is reported so history can keep it");
+  assert.deepEqual(h.submissions, [["m1", { seed: 42, jobId: "job-1" }]], "the seed and job are reported so history can keep them");
   assert.ok(IMAGE_POLL_INTERVAL_MS >= 1000 && IMAGE_POLL_INTERVAL_MS <= 10_000, "polls every few seconds");
   await h.advance(IMAGE_POLL_INTERVAL_MS); assert.equal(h.latest.get("m1")?.status, "waiting");
   assert.equal(h.requests[1].url, "/api/image/status?job=job-1");
@@ -85,6 +84,14 @@ test("nothing retries on its own; Try again submits one new job", async () => {
   assert.equal(h.requests.length, 3, "a failed job is never resubmitted without a click");
 });
 
+test("Show again submits one new job with the saved image prompt, size and seed, and nothing else", async () => {
+  const h = harness({ "/api/image": [() => Response.json({ jobId: "job-2", seed: 42 })] });
+  const saved: GeneratedImage = { version: 3, ...picture, seed: 42, jobId: "job-1" };
+  h.jobs.start("m1", saved); await h.settle(); await h.settle();
+  assert.deepEqual(h.requests, [{ url: "/api/image", body: { ...picture, seed: 42 } }]);
+  assert.deepEqual(h.submissions, [["m1", { seed: 42, jobId: "job-2" }]]);
+});
+
 test("a signed-out poll fails instead of polling forever", async () => {
   const h = harness({ "/api/image": [submitted], status: [() => Response.json({ error: "Your session expired. Sign in to continue." }, { status: 401 })] });
   h.jobs.start("m1", picture); await h.settle(); await h.settle();
@@ -92,10 +99,10 @@ test("a signed-out poll fails instead of polling forever", async () => {
   assert.equal(h.latest.get("m1")?.status, "failed"); assert.equal(h.pending, 0);
 });
 
-const render = (job: ImageJob | undefined) => renderToStaticMarkup(createElement(ImageCard, { picture, job, onRetry: () => {} }));
+const render = (job: ImageJob | undefined) => renderToStaticMarkup(createElement(ImageCard, { picture, job, onRetry: () => {}, onShowAgain: () => {} }));
 
 test("the card shows Waiting for GPU, then Drawing, with the prompt collapsed", () => {
-  for (const job of [undefined, { status: "submitting", submittedAt: 1 }, { status: "waiting", jobId: "j", seed: 1, submittedAt: 1 }] satisfies (ImageJob | undefined)[]) {
+  for (const job of [{ status: "submitting", submittedAt: 1 }, { status: "waiting", jobId: "j", seed: 1, submittedAt: 1 }] satisfies (ImageJob | undefined)[]) {
     const html = render(job);
     assert.match(html, /Waiting for GPU/);
     assert.doesNotMatch(html, /<img|Download|Try again/);
@@ -121,10 +128,10 @@ test("a failed card offers Try again", () => {
   assert.doesNotMatch(html, /<img|Download/);
 });
 
-test("a reloaded conversation carries no picture card, since pictures are not saved yet", () => {
-  const reply: Message = { id: "a", role: "assistant", content: "Here is your fox.", state: "complete", model: "4bit", picture: { ...picture, seed: 42 } };
-  const chat = { id: "c", title: "Fox", updatedAt: 1, model: "4bit" as const, messages: [{ id: "u", role: "user" as const, content: "Draw a fox" }, reply] };
-  const [reloaded] = parseConversations(JSON.stringify([chat]));
-  assert.equal(reloaded.messages[1].picture, undefined, "a card without its job would wait forever");
-  assert.doesNotMatch(JSON.stringify(cloudPayload(chat)), /paper-cut fox/, "cloud history does not keep the image prompt yet");
+test("a card with no picture in memory, as after a reload, offers Show again with the prompt and draws nothing on its own", () => {
+  const html = render(undefined);
+  assert.match(html, /<button[^>]*>.*Show again.*<\/button>/);
+  assert.match(html, /A paper-cut fox, jianzhi style/);
+  assert.doesNotMatch(html, /<img|Download|Try again|Waiting for GPU|Drawing/);
+  assert.match(html, /aria-busy="false"/, "an idle card is not busy");
 });
