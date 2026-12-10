@@ -55,7 +55,7 @@ def corpus(c):
 class ParseTests(unittest.TestCase):
     def test_defaults(self):
         c = cfg(4)
-        self.assertEqual((c.waiting, c.context), (12, 40960))
+        self.assertEqual((c.waiting, c.context), (12, 102400))
         self.assertEqual(c.model_path, '/workspace/qwen-4bit/model')
         self.assertTrue(str(c.token_file).endswith('4bit-chat-token'))
         self.assertEqual(c.host, 'pod123-8001.proxy.runpod.net')
