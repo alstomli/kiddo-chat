@@ -82,6 +82,16 @@ fi
 if [[ -n "${CHAT_WEB_SEARCH_TOOL_PARSER:-}" ]]; then
   args+=(--enable-auto-tool-choice --tool-call-parser "$CHAT_WEB_SEARCH_TOOL_PARSER")
 fi
+case "${CHAT_IMAGE_GENERATION_ENABLED:-false}" in
+  false) ;;
+  true)
+    [[ -n "${CHAT_WEB_SEARCH_TOOL_PARSER:-}" ]] || {
+      echo 'Image generation requires a tool-call parser; set CHAT_WEB_SEARCH_TOOL_PARSER.' >&2
+      exit 1
+    }
+    ;;
+  *) echo 'CHAT_IMAGE_GENERATION_ENABLED must be true or false.' >&2; exit 1 ;;
+esac
 if [[ "${CHAT_WEB_SEARCH_ENABLED:-false}" == true ]]; then
   [[ "${CHAT_WEB_SEARCH_MODEL_VERIFIED:-false}" == true && -n "${CHAT_WEB_SEARCH_TOOL_PARSER:-}" && -n "${CHAT_WEB_SEARCH_VERIFIED_MODEL:-}" ]] || {
     echo 'Web search requires explicit model/parser compatibility verification.' >&2
