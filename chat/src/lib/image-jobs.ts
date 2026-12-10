@@ -1,8 +1,8 @@
+import type { PictureRequest } from "./image-generation";
 import { isRecord } from "./narrowing";
 
 export const IMAGE_POLL_INTERVAL_MS = 3000;
 export const IMAGE_JOB_DEADLINE_MS = 15 * 60_000;
-export type PictureRequest = { prompt: string; width: number; height: number; seed?: number };
 export type ImageJob =
   | { status: "submitting"; submittedAt: number }
   | { status: "waiting" | "drawing"; jobId: string; seed: number; submittedAt: number }

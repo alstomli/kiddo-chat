@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ImageJobs, type ImageJob, type PictureRequest } from "./image-jobs";
+import { ImageJobs, type ImageJob } from "./image-jobs";
+import type { PictureRequest } from "./image-generation";
 
 export function useImageJobs(onSubmitted: (messageId: string, submission: { seed: number; jobId: string }) => void) {
   const [jobs, setJobs] = useState<ReadonlyMap<string, ImageJob>>(() => new Map());

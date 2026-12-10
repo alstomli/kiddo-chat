@@ -1,9 +1,10 @@
 import { Download, ImageIcon, LoaderCircle, RotateCcw } from "lucide-react";
-import type { ImageJob, PictureRequest } from "@/lib/image-jobs";
+import type { ImageJob } from "@/lib/image-jobs";
+import type { ImagePrompt } from "@/lib/image-generation";
 
 const PICTURE_FILE_NAME = "kiddo-picture.png";
 
-export function ImageCard({ picture, job, onRetry, onShowAgain }: { picture: PictureRequest; job: ImageJob | undefined; onRetry: () => void; onShowAgain: () => void }) {
+export function ImageCard({ picture, job, onRetry, onShowAgain }: { picture: ImagePrompt; job: ImageJob | undefined; onRetry: () => void; onShowAgain: () => void }) {
   const status = job?.status ?? "idle";
   return <figure className={`image-card ${status}`} aria-busy={status !== "idle" && status !== "done" && status !== "failed"}>
     {job?.status === "done"

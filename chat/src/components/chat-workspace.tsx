@@ -12,7 +12,7 @@ import { citationPlugin, WebSources } from "@/components/web-sources";
 import { ImageCard } from "@/components/image-card";
 import { useImageJobs } from "@/lib/use-image-jobs";
 import { newPicture } from "@/lib/generated-image";
-import type { ImagePrompt } from "@/lib/image-generation";
+import type { ImagePromptEvent } from "@/lib/image-generation";
 import { DEFAULT_SETTINGS, SETTINGS_MAX, SETTINGS_KEY, MODEL_SETTINGS_KEY, parseModelSettings, storedModelSettings, fitMessages, jsonBytes, type ChatSettings } from "@/lib/chat-settings";
 import { settingsForAccess } from "@/lib/settings-access";
 import { consumeCompletion } from "@/lib/protocol";
@@ -268,7 +268,7 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
     let webFailure: string | undefined;
     let responseStarted = false;
     let contentReceived = false;
-    let imagePrompt: ImagePrompt | undefined;
+    let imagePrompt: ImagePromptEvent | undefined;
     try {
       const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", ...(captureDiagnostic ? { [DIAGNOSTICS_HEADER]: "1" } : {}) }, body: JSON.stringify({ messages: input, max_tokens: effectiveSettings.outputTokens, temperature, settings: effectiveSettings, image: image?.dataUrl }), signal: abort.signal });
       const gateway = captureDiagnostic ? parseDiagnosticHeader(response.headers.get(DIAGNOSTICS_HEADER)) : null;

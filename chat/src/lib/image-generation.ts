@@ -5,7 +5,12 @@ export const MAX_IMAGE_PROMPT_LENGTH = 2000;
 export const MAX_IMAGE_SEED = 2 ** 32 - 1;
 export const jobIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export const IMAGE_SIZES = [{ width: 1024, height: 1024 }, { width: 832, height: 1216 }, { width: 1216, height: 832 }] as const;
-export type ImagePrompt = { version: 1; prompt: string; width: number; height: number };
+/** An image prompt and the size of the picture to draw from it: what every picture type below shares. */
+export type ImagePrompt = { prompt: string; width: number; height: number };
+/** The gateway's image-prompt event. */
+export type ImagePromptEvent = ImagePrompt & { version: 1 };
+/** What the browser submits to have a picture drawn; the server picks a seed only when none is given. */
+export type PictureRequest = ImagePrompt & { seed?: number };
 const INVALID_IMAGE_PROMPT = "The picture request could not be read. Please ask again.";
 const MAX_EVENT_BYTES = 1048576;
 const EVENTS_ALLOWED_AFTER_PROMPT = ["chat-trace", "chat-trace-end", "chat-timing"];
@@ -20,7 +25,7 @@ export function imagePromptText(value: unknown) {
   return prompt && prompt.length <= MAX_IMAGE_PROMPT_LENGTH ? prompt : undefined;
 }
 
-export function parseImagePrompt(value: unknown): ImagePrompt {
+export function parseImagePrompt(value: unknown): ImagePromptEvent {
   if (!isRecord(value) || !hasOnlyKeys(value, ["version", "prompt", "width", "height"]) || value.version !== 1) throw new Error(INVALID_IMAGE_PROMPT);
   const prompt = imagePromptText(value.prompt);
   if (prompt === undefined || prompt !== value.prompt || !imageSizeAllowed(value.width, value.height)) throw new Error(INVALID_IMAGE_PROMPT);
@@ -28,9 +33,9 @@ export function parseImagePrompt(value: unknown): ImagePrompt {
 }
 
 export function imagePromptReader() {
-  let prompt: ImagePrompt | undefined;
+  let prompt: ImagePromptEvent | undefined;
   return {
-    read(eventName: string | undefined, data: string): ImagePrompt | undefined {
+    read(eventName: string | undefined, data: string): ImagePromptEvent | undefined {
       if (eventName === IMAGE_PROMPT_EVENT) {
         if (prompt) throw new Error(INVALID_IMAGE_PROMPT);
         prompt = parseImagePrompt(JSON.parse(data));

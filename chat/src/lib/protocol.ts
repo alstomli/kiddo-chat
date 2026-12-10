@@ -4,7 +4,7 @@ import { validateSettings, jsonBytes, type ChatSettings } from "./chat-settings"
 import { parseUsage, parseTimingEvent, type GatewayTimingEvent, type TokenUsage } from "./diagnostics";
 import { MODEL } from "./models";
 import { validateImageInput } from "./image-input";
-import { imagePromptReader, type ImagePrompt } from "./image-generation";
+import { imagePromptReader, type ImagePromptEvent } from "./image-generation";
 import { validateWebSearch, webEventReader, type WebEvent, type WebSearchRequest } from "./web-search";
 const ignoreUnusableTiming = () => {};
 export const STALE_TAB_ERROR = "Kiddo Chat now has one model and no adapter. Reload the page to keep chatting.";
@@ -59,7 +59,7 @@ export async function consumeCompletion(
   onTiming?: (event: GatewayTimingEvent) => void,
   onWebEvent?: (event: WebEvent) => void,
   trace?: { requestId: string; onUpdate: (update: TraceUpdate) => void },
-  onImagePrompt?: (prompt: ImagePrompt) => void,
+  onImagePrompt?: (prompt: ImagePromptEvent) => void,
 ) {
   const reader = stream.getReader();
   const decoder = new TextDecoder();

@@ -1,8 +1,9 @@
-import { MAX_IMAGE_SEED, imagePromptText, imageSizeAllowed, jobIdPattern, type ImagePrompt } from "./image-generation";
+import { MAX_IMAGE_SEED, imagePromptText, imageSizeAllowed, jobIdPattern, type ImagePrompt, type PictureRequest } from "./image-generation";
 import { hasOnlyKeys, isRecord } from "./narrowing";
 
 export const GENERATED_IMAGE_VERSION = 3;
-export type GeneratedImage = { version: typeof GENERATED_IMAGE_VERSION; prompt: string; width: number; height: number; seed?: number; jobId?: string };
+/** The picture metadata saved on an image message; picture bytes are never saved. */
+export type GeneratedImage = PictureRequest & { version: typeof GENERATED_IMAGE_VERSION; jobId?: string };
 
 export const isImageSeed = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_IMAGE_SEED;

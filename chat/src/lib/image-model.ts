@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { MAX_IMAGE_SEED, imagePromptText, imageSizeAllowed, jobIdPattern } from "./image-generation";
+import { MAX_IMAGE_SEED, imagePromptText, imageSizeAllowed, jobIdPattern, type PictureRequest } from "./image-generation";
 import { isImageSeed } from "./generated-image";
 import { hasOnlyKeys, isRecord } from "./narrowing";
 
@@ -14,7 +14,6 @@ const endpointPattern = /^[a-z0-9]{1,64}$/i;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const PNG_END = [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
 
-export type ImageRequest = { prompt: string; width: number; height: number; seed?: number };
 export type ImageJobStatus = { status: "waiting" | "drawing" | "failed" } | { status: "done"; image: string };
 export class ImageModelError extends Error {}
 
@@ -24,7 +23,7 @@ export function imageModelConfig(env: Record<string, string | undefined> = proce
 }
 export type ImageModelConfig = NonNullable<ReturnType<typeof imageModelConfig>>;
 
-export function parseImageRequest(value: unknown): ImageRequest {
+export function parsePictureRequest(value: unknown): PictureRequest {
   if (!isRecord(value) || !hasOnlyKeys(value, ["prompt", "width", "height", "seed"])) throw new Error("Send an image prompt and a size.");
   const prompt = imagePromptText(value.prompt);
   if (prompt === undefined) throw new Error("The image prompt must be 1 to 2,000 characters.");
@@ -62,7 +61,7 @@ function parseJson(text: string): unknown {
   try { return JSON.parse(text); } catch { return null; }
 }
 
-export async function submitImageJob(config: ImageModelConfig, request: ImageRequest, signal: AbortSignal) {
+export async function submitImageJob(config: ImageModelConfig, request: PictureRequest, signal: AbortSignal) {
   const seed = request.seed ?? randomInt(0, MAX_IMAGE_SEED + 1);
   const input = { prompt: request.prompt, width: request.width, height: request.height, steps: IMAGE_STEPS, guidance: IMAGE_GUIDANCE, seed };
   const reply = await runpod(config, "/run", MAX_SUBMIT_RESPONSE_BYTES, signal, { input });

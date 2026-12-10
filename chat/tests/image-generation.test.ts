@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { consumeCompletion } from "../src/lib/protocol";
-import { validatedImagePromptStream, type ImagePrompt } from "../src/lib/image-generation";
+import { validatedImagePromptStream, type ImagePromptEvent } from "../src/lib/image-generation";
 import { validatedWebStream } from "../src/lib/web-search";
 import { POST as chat } from "../src/app/api/chat/route";
 import { POST as submitImage } from "../src/app/api/image/route";
@@ -21,7 +21,7 @@ function bytes(text: string, split = 7) {
   return new ReadableStream<Uint8Array>({ start(c) { for (let i = 0; i < data.length; i += split) c.enqueue(data.slice(i, i + split)); c.close(); } });
 }
 async function promptsFrom(stream: ReadableStream<Uint8Array>, web = false) {
-  const prompts: ImagePrompt[] = []; let text = "";
+  const prompts: ImagePromptEvent[] = []; let text = "";
   await consumeCompletion(stream, delta => text += delta, undefined, undefined, undefined, web ? () => {} : undefined, undefined, prompt => prompts.push(prompt));
   return { prompts, text };
 }
