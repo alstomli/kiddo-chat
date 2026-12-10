@@ -35,7 +35,7 @@ test("chat validation rejects role injection, broken histories and invalid gener
   assert.throws(() => validateInput({ messages: [{ role: "user", content: "Hello" }], max_tokens: 100000 }));
   assert.throws(() => validateInput({ messages: [{ role: "user", content: "Hello" }], temperature: NaN }));
   assert.throws(() => validateInput({ messages: [{ role: "user", content: " " }] }));
-  assert.equal(validateInput({ messages: [{ role: "user", content: "Hello" }] }).max_tokens, 7680);
+  assert.equal(validateInput({ messages: [{ role: "user", content: "Hello" }] }).max_tokens, 10240);
   assert.equal(validateInput({ messages: [{ role: "user", content: "Hello" }], max_tokens: 10240 }).max_tokens, 10240);
   assert.throws(() => validateInput({ messages: [{ role: "user", content: "Hello" }], max_tokens: 10241 }));
 });
@@ -55,7 +55,7 @@ test("request size limits apply even without Content-Length", async () => {
   const large = { text: "你".repeat(120000) };
   const accepted = new Request("http://localhost/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(large) });
   assert.deepEqual(await readJson(accepted), large);
-  const request = new Request("http://localhost/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "x".repeat(650000) }) });
+  const request = new Request("http://localhost/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "x".repeat(1600001) }) });
   await assert.rejects(readJson(request), /too large/);
   const padded = new Request("http://localhost/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: " ".repeat(1024) + "{}" });
   await assert.rejects(readJson(padded, () => 1024), /configured byte limit/);
@@ -103,11 +103,29 @@ test("settings recover from bad storage and fit a smaller connected model", () =
   assert.equal(parseServerLimits({ ...SETTINGS_MAX, contextTokens: 4096 }).contextTokens, 4096);
 });
 
+test("every setting defaults to its maximum at the 102,400 context limit", () => {
+  assert.deepEqual(DEFAULT_SETTINGS, SETTINGS_MAX);
+  assert.deepEqual({ ...SETTINGS_MAX }, { inputCharacters: 300000, outputTokens: 10240, contextTokens: 102400, historyMessages: 799,
+    historyBytes: 1450000, requestBytes: 1600000, timeoutSeconds: 2400, safetyTokens: 4096, reuseCachedPrefixes: true });
+  assert.deepEqual(validateSettings(undefined), SETTINGS_MAX);
+  assert.deepEqual(validateSettings(SETTINGS_MAX), SETTINGS_MAX);
+  assert.equal(validateSettings({ ...SETTINGS_MAX, contextTokens: 40961 }).contextTokens, 40961, "the old maximum plus one is now allowed");
+  assert.throws(() => validateSettings({ ...SETTINGS_MAX, outputTokens: 10240, safetyTokens: 4096, contextTokens: 14336 }), /leave room for input/);
+  assert.equal(validateSettings({ ...SETTINGS_MAX, contextTokens: 14337 }).contextTokens, 14337);
+});
+test("defaults are clipped to a gateway that reports a lower context limit", () => {
+  const old = parseServerLimits({ ...SETTINGS_MAX, contextTokens: 40960, inputCharacters: 120000, historyBytes: 580000, requestBytes: 640000 });
+  const fitted = fitSettings(DEFAULT_SETTINGS, old);
+  assert.equal(fitted.contextTokens, 40960); assert.equal(fitted.inputCharacters, 120000);
+  assert.equal(fitted.historyBytes, 580000); assert.equal(fitted.requestBytes, 640000);
+  assert.deepEqual(validateSettings(undefined, old), fitted);
+  assert.throws(() => validateSettings({ ...SETTINGS_MAX }, old));
+});
 test("backend validates all settings and rejects contradictory budgets", () => {
-  const settings = { ...DEFAULT_SETTINGS, contextTokens: 2048, outputTokens: 512, inputCharacters: 10 };
+  const settings = { ...DEFAULT_SETTINGS, contextTokens: 2048, outputTokens: 512, safetyTokens: 32, inputCharacters: 10 };
   assert.equal(validateInput({ messages: [{ role: "user", content: "Hello" }], settings }).max_tokens, 512);
   assert.throws(() => validateSettings({ ...settings, contextTokens: 512 }));
-  for (const [key, value] of Object.entries({ inputCharacters: 0, outputTokens: 10241, contextTokens: 40961, historyMessages: 800, historyBytes: 580001, requestBytes: 640001, timeoutSeconds: 2401, safetyTokens: -1 }))
+  for (const [key, value] of Object.entries({ inputCharacters: 0, outputTokens: 10241, contextTokens: 102401, historyMessages: 800, historyBytes: 1450001, requestBytes: 1600001, timeoutSeconds: 2401, safetyTokens: -1 }))
     assert.throws(() => validateSettings({ ...settings, [key]: value }));
   assert.throws(() => validateSettings({ ...settings, timeoutSeconds: 1.5 }));
   assert.throws(() => validateSettings({ ...settings, outputTokens: "512" }));
