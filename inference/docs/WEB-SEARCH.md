@@ -34,7 +34,9 @@ flags after the exact alias passes the checks below. Keep the provider key on
 the server. If applying configuration resets the container, allow for model
 reload rather than advertising readiness before verification is complete.
 The launcher never guesses a parser from a Qwen model name. The gateway gates
-the served alias on its own verification match.
+the served alias on its own verification match. Image generation reuses the same
+parser setting and also offers `generate_image` to the planner; see
+[IMAGE-PROMPT.md](IMAGE-PROMPT.md).
 
 The existing manual deployment workflow has explicit `web_search_action`
 choices: `keep` (default, preserves all current web settings), `stage`,
