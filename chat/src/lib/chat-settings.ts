@@ -1,7 +1,7 @@
 import { isRecord } from "./narrowing";
 export const SETTINGS_KEY = "qwen-chat.settings.v1";
 export const MODEL_SETTINGS_KEY = "qwen-chat.model-settings.v1";
-export const DEFAULT_SETTINGS = {
+export const SETTINGS_MAX = {
   inputCharacters: 300000,
   outputTokens: 10240,
   contextTokens: 102400,
@@ -12,8 +12,8 @@ export const DEFAULT_SETTINGS = {
   safetyTokens: 4096,
   reuseCachedPrefixes: true,
 };
-export type ChatSettings = typeof DEFAULT_SETTINGS;
-export const SETTINGS_MAX: ChatSettings = { ...DEFAULT_SETTINGS };
+export type ChatSettings = typeof SETTINGS_MAX;
+export const DEFAULT_SETTINGS: ChatSettings = { ...SETTINGS_MAX };
 export const SETTINGS_MIN: ChatSettings = {
   inputCharacters: 1, outputTokens: 128, contextTokens: 256, historyMessages: 1,
   historyBytes: 128, requestBytes: 1024, timeoutSeconds: 1, safetyTokens: 0,
