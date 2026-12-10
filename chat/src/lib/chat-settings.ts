@@ -3,18 +3,18 @@ import { MODEL, type ModelId } from "./models";
 export const SETTINGS_KEY = "qwen-chat.settings.v1";
 export const MODEL_SETTINGS_KEY = "qwen-chat.model-settings.v1";
 export const DEFAULT_SETTINGS = {
-  inputCharacters: 120000,
-  outputTokens: 7680,
-  contextTokens: 40960,
+  inputCharacters: 300000,
+  outputTokens: 10240,
+  contextTokens: 102400,
   historyMessages: 799,
-  historyBytes: 580000,
-  requestBytes: 640000,
+  historyBytes: 1450000,
+  requestBytes: 1600000,
   timeoutSeconds: 2400,
-  safetyTokens: 32,
+  safetyTokens: 4096,
   reuseCachedPrefixes: true,
 };
 export type ChatSettings = typeof DEFAULT_SETTINGS;
-export const SETTINGS_MAX: ChatSettings = { ...DEFAULT_SETTINGS, outputTokens: 10240, safetyTokens: 4096 };
+export const SETTINGS_MAX: ChatSettings = { ...DEFAULT_SETTINGS };
 export const SETTINGS_MIN: ChatSettings = {
   inputCharacters: 1, outputTokens: 128, contextTokens: 256, historyMessages: 1,
   historyBytes: 128, requestBytes: 1024, timeoutSeconds: 1, safetyTokens: 0,

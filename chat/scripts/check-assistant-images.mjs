@@ -15,8 +15,8 @@ const chunks = [
   `[pixel]: ${tracker}&reference=true\n\n[![linked](${tracker}&linked=true)](https://example.com/docs)\n\n![data](${imageData})\n\n![blob](blob:${base}/assistant-image-probe)\n\nStream stage two.\n\n![unfinished](`,
   `${tracker}&partial=true)\n\n[Documentation](https://example.com/docs)\n\n| A | B |\n| - | - |\n| one | two |\n\n\`\`\`md\n![code](${tracker})\n\`\`\`\n\n<img src="${tracker}&raw=true">\n\nSecurity check complete.`,
 ];
-const limits = { inputCharacters: 120000, outputTokens: 10240, contextTokens: 40960,
-  historyMessages: 799, historyBytes: 580000, requestBytes: 640000,
+const limits = { inputCharacters: 300000, outputTokens: 10240, contextTokens: 102400,
+  historyMessages: 799, historyBytes: 1450000, requestBytes: 1600000,
   timeoutSeconds: 2400, safetyTokens: 4096, reuseCachedPrefixes: true };
 const keepAlive = setInterval(() => {}, 1000);
 let app, browser, auth, gateway, activeStream, logs = '';
