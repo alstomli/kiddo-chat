@@ -8,6 +8,7 @@ import { validateInput } from "@/lib/protocol";
 import { validateSettings, gatewaySettings } from "@/lib/chat-settings";
 import { inputForAccess } from "@/lib/settings-access";
 import { IMAGE_ACCEPTED_HEADER, IMAGE_UNSUPPORTED_ERROR, validateImageInput } from "@/lib/image-input";
+import { validatedImagePromptStream } from "@/lib/image-generation";
 import { WEB_SEARCH_HEADER, WEB_SEARCH_TIMEOUT_MS, WEB_SEARCH_UNAVAILABLE, validatedWebStream, webSearchUsable } from "@/lib/web-search";
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -150,7 +151,7 @@ async function handle(request: Request, deadline: RequestDeadline) {
       return failureTrace ? new Response(JSON.stringify({error:message,trace:failureTrace}), {status:response.status,headers:response.headers}) : response;
     }
     const verified = validatedTraceStream(upstream.body, diagnostic?.requestId);
-    const reader = (input.webSearch ? validatedWebStream(verified) : verified).getReader();
+    const reader = validatedImagePromptStream(input.webSearch ? validatedWebStream(verified) : verified).getReader();
     const finish = () => { deadline.finish(); };
     const stream = new ReadableStream<Uint8Array>({
       async pull(controller) {
