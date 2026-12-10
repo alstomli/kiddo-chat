@@ -8,7 +8,6 @@ import { imagePromptReader, parseHistoryPicture, type ImagePrompt, type ImagePro
 import { validateWebSearch, webEventReader, type WebEvent, type WebSearchRequest } from "./web-search";
 const ignoreUnusableTiming = () => {};
 export const STALE_TAB_ERROR = "Kiddo Chat now has one model and no adapter. Reload the page to keep chatting.";
-/** A conversation turn. An assistant reply that drew a picture carries it, so the gateway can show the model its generate_image call. */
 export type ChatMessage = { role: "user" | "assistant"; content: string; picture?: ImagePrompt };
 export type ChatInput = { messages: ChatMessage[]; max_tokens: number; temperature: number; settings: ChatSettings; image?: string; webSearch?: WebSearchRequest };
 

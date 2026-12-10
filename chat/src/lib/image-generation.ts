@@ -25,7 +25,6 @@ export function imagePromptText(value: unknown) {
   return prompt && prompt.length <= MAX_IMAGE_PROMPT_LENGTH ? prompt : undefined;
 }
 
-/** The picture an earlier reply drew, sent with that reply so the model sees its generate_image call. Exactly what a fresh call could have produced. */
 export function parseHistoryPicture(value: unknown): ImagePrompt {
   if (!isRecord(value) || !hasOnlyKeys(value, ["prompt", "width", "height"])) throw new Error("Invalid conversation.");
   const prompt = imagePromptText(value.prompt);

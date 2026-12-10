@@ -200,7 +200,6 @@ func (g *Gateway) health(w http.ResponseWriter, r *http.Request) {
 		diagnosticsVersion = 1
 	}
 	result := map[string]any{"ready": true, "model": g.cfg.Model, "settingsVersion": 1, "docsModeVersion": 1, "accountQuotaVersion": 1, "accountQuotasEnforced": g.cfg.RequireUserID, "diagnosticsVersion": diagnosticsVersion, "admission": g.admission.snapshot(), "limits": limits}
-	// Assistant messages may carry the picture they drew (see parseHistoryPicture).
 	result["imageHistoryVersion"] = 1
 	result["webSearchVersion"] = 1
 	result["webSearchAvailable"] = g.webReason(g.cfg.Model) == "ready"

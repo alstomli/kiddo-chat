@@ -23,9 +23,7 @@ type Message struct {
 	Content    any    `json:"content"`
 	ToolCalls  []any  `json:"tool_calls,omitempty"`
 	ToolCallID string `json:"tool_call_id,omitempty"`
-	// picture is the image prompt an earlier assistant reply drew from, as the
-	// browser saved it. It never reaches the model in this form; see modelMessages.
-	picture *imagePrompt
+	picture    *imagePrompt
 }
 type settings struct {
 	ints  map[string]int

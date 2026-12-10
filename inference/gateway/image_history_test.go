@@ -11,7 +11,6 @@ import (
 
 const gojoPrompt = "A vibrant manga poster of Pikachu, Naruto and Gojo Satoru, title \"Big Show!!\""
 
-// pictureHistoryRequest is a follow-up image request whose earlier reply drew a picture.
 func pictureHistoryRequest(picture string) string {
 	return `{"messages":[` +
 		`{"role":"user","content":"Draw a manga poster"},` +
@@ -46,7 +45,6 @@ func TestAnEarlierPictureReachesTheModelAsItsGenerateImageCallAndResult(t *testi
 		t.Fatalf("%d %s", response.StatusCode, text)
 	}
 	messages := upstream.sentMessages(t)
-	// system, user, assistant with the call, tool result, user
 	if len(messages) != 5 {
 		t.Fatalf("want system, user, assistant, tool, user; got %v", messages)
 	}
@@ -197,8 +195,6 @@ func TestWebSearchWithoutImageGenerationKeepsAnEarlierPicturePlain(t *testing.T)
 	}
 }
 
-// contextUpstream counts any conversation that still holds a tool turn as too
-// long for the context, so the gateway must trim the earlier picture away.
 type contextUpstream struct{ imageUpstream }
 
 func (u *contextUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -242,5 +238,34 @@ func TestHealthAdvertisesThatItAcceptsPicturesInHistory(t *testing.T) {
 	}
 	if health["imageHistoryVersion"] != float64(1) {
 		t.Fatalf("want imageHistoryVersion 1: %v", health)
+	}
+}
+
+type webContextUpstream struct{ webImageUpstream }
+
+func (u *webContextUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/tokenize" {
+		u.webImageUpstream.ServeHTTP(w, r)
+		return
+	}
+	var payload map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&payload)
+	if messagesWithRole(payload["messages"].([]any), "tool") > 0 {
+		io.WriteString(w, `{"count":200000}`)
+		return
+	}
+	io.WriteString(w, `{"count":10}`)
+}
+
+func TestWebSearchTrimmingDropsAnEarlierPictureCallTogetherWithItsResult(t *testing.T) {
+	body := strings.TrimSuffix(pictureHistoryRequest(portraitPicture()), "}") + `,"webSearch":{"version":1,"mode":"auto"}}`
+	upstream := &webContextUpstream{webImageUpstream{planner: stopFixture(10), final: finalFixture}}
+	response, text := chatThrough(t, webImageConfig(), upstream, body)
+	if response.StatusCode != 200 || response.Header.Get("X-Context-Trimmed") != "2" {
+		t.Fatalf("want the earlier pair trimmed: %d %v %s", response.StatusCode, response.Header, text)
+	}
+	planner := upstream.requests[0]["messages"].([]any)
+	if len(planner) != 2 || hasToolCalls(planner) || messagesWithRole(planner, "tool") != 0 {
+		t.Fatalf("want only the system prompt and the new request: %v", planner)
 	}
 }
