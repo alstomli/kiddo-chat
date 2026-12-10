@@ -49,7 +49,7 @@ The Go gateway deliberately tightens malformed-input and resource handling:
 it rejects invalid UTF-8 and lone Unicode surrogates before JSON conversion,
 including in otherwise ignored fields. It caps upstream JSON responses at
 4 MiB and complete buffered SSE events at 1 MiB on image/diagnostic streams.
-Request bodies remain capped at 640,000 bytes. Header reads are limited to five
+Request bodies remain capped at 1,600,000 bytes. Header reads are limited to five
 seconds and the HTTP header budget is 16 KiB; body reads and individual
 downstream writes have ten-second deadlines. JSON requests must use UTF-8.
 Only the exact documented route paths are served; trailing-slash variants
