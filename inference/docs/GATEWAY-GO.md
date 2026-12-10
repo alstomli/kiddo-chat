@@ -24,6 +24,8 @@ Existing environment variables and the token file remain the interface:
 `VLLM_API_KEY`, `MAX_MODEL_LEN`, `MAX_NUM_SEQS`,
 `CHAT_DIAGNOSTICS_ENABLED`, `CHAT_IMAGE_INPUT_ENABLED`, `CHAT_REQUIRE_USER_ID`, `CHAT_USER_MAX_CONCURRENT`,
 `CHAT_USER_MAX_WAITING`, and `CHAT_USER_RATE_LIMIT_PER_MINUTE`.
+`CHAT_IMAGE_GENERATION_ENABLED` offers the `generate_image` tool; see
+[IMAGE-PROMPT.md](IMAGE-PROMPT.md).
 
 The gateway serves one model. `SERVED_MODEL_NAME` defaults to `qwen-4bit`. It does not
 read `MODEL_PROFILE`, `LORA_ADAPTER_PATH` or `VLLM_BASE_MODEL_NAME`, so those settings,

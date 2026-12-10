@@ -29,7 +29,7 @@ func (s *chatState) stream(ctx context.Context, body io.Reader, fitMs float64, u
 	// Each downstream write has its own deadline, so a slow reader cannot retain
 	// an admission slot indefinitely, even if the model is sending continuously.
 	chunk := make([]byte, 32*1024)
-	if s.diagnostic == nil && !s.image {
+	if s.diagnostic == nil && !s.image && s.imageCall == nil {
 		for {
 			n, e := body.Read(chunk)
 			if n > 0 {
@@ -56,8 +56,8 @@ func (s *chatState) stream(ctx context.Context, body io.Reader, fitMs float64, u
 		timingSent = true
 		return nil
 	}
-	fail := func() {
-		s.traceEnd(false, "interrupted_stream")
+	failWith := func(reason, ending string) {
+		s.traceEnd(false, reason)
 		if ctx.Err() == context.Canceled {
 			return
 		}
@@ -66,8 +66,9 @@ func (s *chatState) stream(ctx context.Context, body io.Reader, fitMs float64, u
 				return
 			}
 		}
-		_ = write([]byte(interruptedStream))
+		_ = write([]byte(ending))
 	}
+	fail := func() { failWith("interrupted_stream", interruptedStream) }
 	buffer := make([]byte, 0, 32*1024)
 	for {
 		n, readErr := body.Read(chunk)
@@ -84,6 +85,21 @@ func (s *chatState) stream(ctx context.Context, body io.Reader, fitMs float64, u
 				}
 				frame := buffer[:end]
 				data := eventData(frame)
+				if s.imageCall != nil && len(data) > 0 {
+					var e error
+					if bytes.Equal(data, []byte("[DONE]")) {
+						var event []byte
+						if event, e = s.imageCall.finish(); e == nil && event != nil && write(event) != nil {
+							return
+						}
+					} else {
+						frame, e = s.imageCall.observe(frame, data)
+					}
+					if e != nil {
+						failWith("invalid_image_tool_call", imageToolFailedStream)
+						return
+					}
+				}
 				if bytes.Equal(data, []byte("[DONE]")) {
 					s.traceEnd(true, "")
 				} else {
@@ -109,7 +125,7 @@ func (s *chatState) stream(ctx context.Context, body io.Reader, fitMs float64, u
 					timing["upstreamFirstContentMs"] = roundMillis(float64(observed.Sub(upstreamStarted)) / float64(time.Millisecond))
 					timing["gatewayFirstContentMs"] = roundMillis(float64(observed.Sub(s.started)) / float64(time.Millisecond))
 				}
-				if write(frame) != nil {
+				if len(frame) > 0 && write(frame) != nil {
 					return
 				}
 				buffer = buffer[end:]

@@ -181,3 +181,19 @@ func TestBoundedCapacityEnvironment(t *testing.T) {
 		})
 	}
 }
+
+func TestImageGenerationSwitchIsOffUnlessTheEnvironmentSaysTrue(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "false": false, "1": false, "true": true} {
+		t.Run(value, func(t *testing.T) {
+			gatewayEnvironment(t)
+			t.Setenv("CHAT_IMAGE_GENERATION_ENABLED", value)
+			c, err := ConfigFromEnv()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.ImageGenerationEnabled != want {
+				t.Fatalf("CHAT_IMAGE_GENERATION_ENABLED=%q gave %v", value, c.ImageGenerationEnabled)
+			}
+		})
+	}
+}

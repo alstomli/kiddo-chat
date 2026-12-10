@@ -16,6 +16,7 @@ type Config struct {
 	UserConcurrency, UserQueueLimit, UserRateLimit           int
 	Diagnostics, ImageInput, RequireUserID                   bool
 	WebSearchEnabled, WebSearchModelVerified                 bool
+	ImageGenerationEnabled                                   bool
 	WebSearchAPIKey, WebSearchParser, WebSearchVerifiedModel string
 	// WebProvider permits isolated providers in tests; production uses Tavily.
 	WebProvider WebProvider
@@ -45,6 +46,7 @@ func ConfigFromEnv() (Config, error) {
 	c.Diagnostics = os.Getenv("CHAT_DIAGNOSTICS_ENABLED") == "true"
 	c.ImageInput = os.Getenv("CHAT_IMAGE_INPUT_ENABLED") == "true"
 	c.WebSearchEnabled = os.Getenv("CHAT_WEB_SEARCH_ENABLED") == "true"
+	c.ImageGenerationEnabled = os.Getenv("CHAT_IMAGE_GENERATION_ENABLED") == "true"
 	c.WebSearchModelVerified = os.Getenv("CHAT_WEB_SEARCH_MODEL_VERIFIED") == "true"
 	c.WebSearchAPIKey = os.Getenv("TAVILY_API_KEY")
 	c.WebSearchParser = os.Getenv("CHAT_WEB_SEARCH_TOOL_PARSER")

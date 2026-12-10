@@ -4,6 +4,7 @@ import { validateSettings, jsonBytes, type ChatSettings } from "./chat-settings"
 import { parseUsage, parseTimingEvent, type GatewayTimingEvent, type TokenUsage } from "./diagnostics";
 import { MODEL } from "./models";
 import { validateImageInput } from "./image-input";
+import { imagePromptReader, type ImagePromptEvent } from "./image-generation";
 import { validateWebSearch, webEventReader, type WebEvent, type WebSearchRequest } from "./web-search";
 const ignoreUnusableTiming = () => {};
 export const STALE_TAB_ERROR = "Kiddo Chat now has one model and no adapter. Reload the page to keep chatting.";
@@ -58,6 +59,7 @@ export async function consumeCompletion(
   onTiming?: (event: GatewayTimingEvent) => void,
   onWebEvent?: (event: WebEvent) => void,
   trace?: { requestId: string; onUpdate: (update: TraceUpdate) => void },
+  onImagePrompt?: (prompt: ImagePromptEvent) => void,
 ) {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
@@ -65,10 +67,13 @@ export async function consumeCompletion(
   let completed = false;
   const webEvents = webEventReader();
   const traceEvents = traceEventReader(trace?.requestId);
+  const imagePrompts = imagePromptReader();
   function event(block: string) {
     const eventName = block.split(/\r?\n/).find(line => line.startsWith("event:"))?.slice(6).trim();
     const data = block.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
     if (!data) return;
+    const imagePrompt = imagePrompts.read(eventName, data);
+    if (imagePrompt) { onImagePrompt?.(imagePrompt); return; }
     if (eventName?.startsWith("chat-trace")) {
       const update = traceEvents.read(eventName, JSON.parse(data));
       if (update) trace!.onUpdate(update);

@@ -1,8 +1,9 @@
+import { parseGeneratedImage } from "./generated-image";
 import { parseSourceMetadata } from "./history-metadata";
 import { parseWebMetadata } from "./web-search";
 import { MODEL, type ModelId } from "./models";
 import { isOneOf, isRecord, optionalString } from "./narrowing";
-import { dropGeneratedImages, isCurrentModelChat, type Conversation, type Message } from "./storage";
+import { dropRetiredImages, isCurrentModelChat, type Conversation, type Message } from "./storage";
 
 export const CLOUD_CACHE_KEY = "qwen-chat.cloud-history.v1";
 export const HISTORY_NOTICE_KEY = "qwen-chat.history-notice.v1";
@@ -41,7 +42,8 @@ function parseCloudMessage(value: unknown): Message {
     docsMode: value.docsMode === true ? true : undefined, searchRequested: value.searchRequested === true ? true : undefined };
   return { id, role: "assistant", content, state: isOneOf(ANSWER_STATES, value.state) ? value.state : undefined,
     model: MODEL.id,
-    note: optionalString(value.note), docsSources: parseSourceMetadata(value.docsSources), webSearch: parseWebMetadata(value.webSearch) };
+    note: optionalString(value.note), docsSources: parseSourceMetadata(value.docsSources), webSearch: parseWebMetadata(value.webSearch),
+    generatedImage: parseGeneratedImage(value.generatedImage) };
 }
 function parseHistoryPage(data: Record<string, unknown>, payload: Record<string, unknown>): HistoryPage {
   const { revision, totalMessages, updatedAt } = data;
@@ -49,7 +51,7 @@ function parseHistoryPage(data: Record<string, unknown>, payload: Record<string,
   if (typeof revision !== "number" || typeof totalMessages !== "number" || typeof updatedAt !== "number"
     || typeof title !== "string" || !Array.isArray(messages)) throw new Error(LOAD_FAILED);
   return { title,
-    messages: dropGeneratedImages(messages).map(parseCloudMessage), pageLength: messages.length, revision, totalMessages, updatedAt };
+    messages: dropRetiredImages(messages).map(parseCloudMessage), pageLength: messages.length, revision, totalMessages, updatedAt };
 }
 function parseSaveAcknowledgement(data: unknown): SaveAcknowledgement {
   if (!isRecord(data) || !isOneOf(SAVE_STATUSES, data.status)) throw new Error("Invalid save response");
@@ -64,19 +66,20 @@ const isSavableMessage = (message: Message) => message.role === "user" || messag
 export function cloudPayload(chat: Conversation): Pick<Conversation, "title" | "model" | "messages"> {
   return {
     title: chat.title.slice(0, 160), model: MODEL.id,
-    messages: dropGeneratedImages(chat.messages).filter(isSavableMessage).map(m => ({
+    messages: dropRetiredImages(chat.messages).filter(isSavableMessage).map(m => ({
       id: m.id, role: m.role, content: m.content,
       ...(m.role === "user" ? { imageName: m.imageName?.slice(0, 160), docsMode: m.docsMode === true ? true : undefined, searchRequested: m.searchRequested === true ? true : undefined } : {
         state: m.state, model: MODEL.id,
         note: m.state === "error" ? "The reply failed. Please retry." : m.state === "stopped" ? "You stopped this reply." : undefined,
         docsSources: parseSourceMetadata(m.docsSources),
         webSearch: parseWebMetadata(m.webSearch),
+        generatedImage: m.generatedImage,
       }),
     })),
   };
 }
 export function historyMarkdown(chats: Conversation[]) {
-  return chats.map(chat => `# ${chat.title}\n\n${chat.messages.map(m => `## ${m.role === "user" ? "You" : "Assistant"}${m.model ? ` (${m.model})` : ""}\n\n${m.content}${m.imageName ? `\n\n[Image filename: ${m.imageName}; image not included]` : ""}${m.state ? `\n\n_State: ${m.state}_` : ""}${m.note ? `\n\n${m.note}` : ""}${m.docsSources?.map(s => `\n\n[${s.id}] ${s.heading}: ${s.url}`).join("") ?? ""}${m.webSearch ? `\n\n_${m.webSearch.sources.length ? "Web search" : "Reply"}: ${m.webSearch.outcome}_` + m.webSearch.sources.map(s => `\n\n[${s.sourceId}] ${s.title}: ${s.url} (retrieved ${s.retrievedAt}; ${s.evidenceKind})`).join("") : ""}`).join("\n\n")}`).join("\n\n---\n\n");
+  return chats.map(chat => `# ${chat.title}\n\n${chat.messages.map(m => `## ${m.role === "user" ? "You" : "Assistant"}${m.model ? ` (${m.model})` : ""}\n\n${m.content}${m.imageName ? `\n\n[Image filename: ${m.imageName}; image not included]` : ""}${m.generatedImage ? `\n\n[Picture, ${m.generatedImage.width} × ${m.generatedImage.height}: ${m.generatedImage.prompt}; picture not included]` : ""}${m.state ? `\n\n_State: ${m.state}_` : ""}${m.note ? `\n\n${m.note}` : ""}${m.docsSources?.map(s => `\n\n[${s.id}] ${s.heading}: ${s.url}`).join("") ?? ""}${m.webSearch ? `\n\n_${m.webSearch.sources.length ? "Web search" : "Reply"}: ${m.webSearch.outcome}_` + m.webSearch.sources.map(s => `\n\n[${s.sourceId}] ${s.title}: ${s.url} (retrieved ${s.retrievedAt}; ${s.evidenceKind})`).join("") : ""}`).join("\n\n")}`).join("\n\n---\n\n");
 }
 export function exportHistory(chats: Conversation[], format: "json" | "md") {
   const safe = chats.filter(isCurrentModelChat).map(chat => ({ id: chat.id, updatedAt: chat.updatedAt, ...cloudPayload(chat) }));
@@ -103,7 +106,7 @@ export class CloudHistoryStore {
         if (!e?.chat?.id || !Array.isArray(e.chat.messages) || typeof e.revision !== "number"
           || !isCurrentModelChat(e.chat) || (e.operation && !isCurrentModelChat(e.operation.payload))) continue;
         if (e.operation && Array.isArray(e.operation.payload.messages)) e.operation = { ...e.operation,
-          payload: { ...e.operation.payload, messages: dropGeneratedImages(e.operation.payload.messages) } };
+          payload: { ...e.operation.payload, messages: dropRetiredImages(e.operation.payload.messages) } };
         e.chat = { ...e.chat, ...cloudPayload(e.chat) };
         if (e.fingerprint !== undefined) e.fingerprint = JSON.stringify(cloudPayload(e.chat));
         this.entries.set(e.chat.id, e);
@@ -176,7 +179,7 @@ export class CloudHistoryStore {
     for (let attempt = 0; attempt < 3; attempt++) {
       let offset = 0, revision: number | undefined, result: Conversation | undefined; let changed = false;
       do {
-        const response = await this.rpc("get_chat_history_v2", { p_id: id, p_offset: offset, p_limit: MESSAGE_PAGE_SIZE });
+        const response = await this.rpc("get_chat_history_v3", { p_id: id, p_offset: offset, p_limit: MESSAGE_PAGE_SIZE });
         if (this.disposed) return null;
         if (response.error) throw new Error(LOAD_FAILED);
         if (!response.data) { this.entries.delete(id); this.merge([], [id]); this.persist(); return null; }
@@ -244,7 +247,7 @@ export class CloudHistoryStore {
           const operation = entry.operation ?? { id: crypto.randomUUID(), payload: cloudPayload(entry.chat), revision: entry.revision };
           entry.operation = operation; entry.mayExistRemotely = true; this.persist();
           if (!this.durable) { entry.state = "pending"; this.changed(); break; }
-          const response = await this.rpc("save_chat_v2", { p_id: id, p_payload: operation.payload, p_revision: operation.revision, p_operation: operation.id, p_created_at: entry.createdAt });
+          const response = await this.rpc("save_chat_v3", { p_id: id, p_payload: operation.payload, p_revision: operation.revision, p_operation: operation.id, p_created_at: entry.createdAt });
           if (this.disposed) return;
           if (response.error) throw new Error("Save failed");
           this.mutationEpoch++;

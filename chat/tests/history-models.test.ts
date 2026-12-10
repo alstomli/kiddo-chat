@@ -60,7 +60,7 @@ test("bf16 and untagged conversations are dropped from the cloud list and cloud 
     store.dispose();
     const page = harness(async rpcName => {
       if (rpcName === "list_chat_history") return { data: [{ ...listed, model: "4bit" }], error: null };
-      if (rpcName === "get_chat_history_v2") return { data: { payload: { title: retired.title, model: retired.model, messages: retired.messages }, revision: 1, totalMessages: retired.messages.length, updatedAt: 1 }, error: null };
+      if (rpcName === "get_chat_history_v3") return { data: { payload: { title: retired.title, model: retired.model, messages: retired.messages }, revision: 1, totalMessages: retired.messages.length, updatedAt: 1 }, error: null };
       return { data: usage, error: null };
     });
     await page.store.refresh();
@@ -93,7 +93,7 @@ test("bf16 and untagged chats are dropped from the cached cloud history and its 
 test("every save is tagged 4bit at conversation and answer level and carries no useAdapter", async () => {
   const saved: unknown[] = [];
   const { store } = harness(async (name, args) => {
-    if (name === "save_chat_v2") { saved.push(args!.p_payload); return { data: { status: "saved", revision: 1, evicted: [], usage }, error: null }; }
+    if (name === "save_chat_v3") { saved.push(args!.p_payload); return { data: { status: "saved", revision: 1, evicted: [], usage }, error: null }; }
     return { data: usage, error: null };
   });
   const chat = buildInvalidRecord<Conversation>({ ...fourBitChat(), useAdapter: true, messages: fourBitChat().messages.map(m => ({ ...m, useAdapter: true })) });
@@ -107,7 +107,7 @@ test("every save is tagged 4bit at conversation and answer level and carries no 
 
 test("bf16 and untagged conversations are never staged for cloud history", async () => {
   let saves = 0;
-  const { store } = harness(async name => { if (name === "save_chat_v2") saves++; return { data: usage, error: null }; });
+  const { store } = harness(async name => { if (name === "save_chat_v3") saves++; return { data: usage, error: null }; });
   for (const retired of Object.values(retiredChats())) store.stage(buildInvalidRecord<Conversation>(retired));
   await turn();
   assert.equal(saves, 0); assert.equal(store.entries.size, 0); store.dispose();
@@ -137,11 +137,11 @@ test("generated-image answers are dropped from cloud pages, the rest is kept, an
   const saved = savedWithGeneratedImages(); const saves: unknown[] = [];
   const { store } = harness(async (name, args) => {
     if (name === "list_chat_history") return { data: [{ id: saved.id, title: saved.title, updatedAt: 1, model: "4bit", revision: 1, cursor: new Date().toISOString() }], error: null };
-    if (name === "get_chat_history_v2") {
+    if (name === "get_chat_history_v3") {
       const offset = Number(args?.p_offset);
       return { data: { payload: { title: saved.title, model: "4bit", messages: saved.messages.slice(offset, offset + 2) }, revision: 1, totalMessages: saved.messages.length, updatedAt: 1 }, error: null };
     }
-    if (name === "save_chat_v2") { saves.push(args!.p_payload); return { data: { status: "saved", revision: 2, evicted: [], usage }, error: null }; }
+    if (name === "save_chat_v3") { saves.push(args!.p_payload); return { data: { status: "saved", revision: 2, evicted: [], usage }, error: null }; }
     return { data: usage, error: null };
   });
   await store.refresh();
@@ -160,7 +160,7 @@ test("generated-image answers are dropped from cloud pages, the rest is kept, an
 test("generated-image answers are dropped from the cloud cache, including a pending write, before the next save", async () => {
   const saved = buildInvalidRecord<Conversation>(savedWithGeneratedImages()); const saves: unknown[] = [];
   const { store, storage } = harness(async (name, args) => {
-    if (name === "save_chat_v2") { saves.push(args!.p_payload); return { data: { status: "saved", revision: 2, evicted: [], usage }, error: null }; }
+    if (name === "save_chat_v3") { saves.push(args!.p_payload); return { data: { status: "saved", revision: 2, evicted: [], usage }, error: null }; }
     return { data: usage, error: null };
   });
   const operation = { id: randomUUID(), revision: 1, payload: { title: saved.title, model: saved.model, messages: saved.messages } };
@@ -180,7 +180,7 @@ test("generated-image answers are dropped from the cloud cache, including a pend
 test("a conversation still holding a generated-image answer in memory saves without it", async () => {
   const saves: unknown[] = [];
   const { store } = harness(async (name, args) => {
-    if (name === "save_chat_v2") { saves.push(args!.p_payload); return { data: { status: "saved", revision: 1, evicted: [], usage }, error: null }; }
+    if (name === "save_chat_v3") { saves.push(args!.p_payload); return { data: { status: "saved", revision: 1, evicted: [], usage }, error: null }; }
     return { data: usage, error: null };
   });
   store.stage(buildInvalidRecord<Conversation>(savedWithGeneratedImages())); await turn();
@@ -200,7 +200,7 @@ test("a message whose generatedImage is null is kept without the key, locally an
   assert.equal(hasGeneratedImage(loaded), false);
   const saves: unknown[] = [];
   const { store, storage } = harness(async (name, args) => {
-    if (name === "save_chat_v2") { saves.push(args!.p_payload); return { data: { status: "saved", revision: 2, evicted: [], usage }, error: null }; }
+    if (name === "save_chat_v3") { saves.push(args!.p_payload); return { data: { status: "saved", revision: 2, evicted: [], usage }, error: null }; }
     return { data: usage, error: null };
   });
   const chat = buildInvalidRecord<Conversation>(saved);

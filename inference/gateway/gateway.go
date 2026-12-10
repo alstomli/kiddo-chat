@@ -217,6 +217,7 @@ type chatState struct {
 	diagnostic map[string]any
 	trace      *traceState
 	image      bool
+	imageCall  *imageToolCall
 	started    time.Time
 }
 
@@ -363,6 +364,12 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	system := systemPrompt
+	var tools []any
+	if !hasDocs && g.imageGenerationReady() {
+		system = imageSystemPrompt
+		tools = []any{imageTool()}
+		s.imageCall = &imageToolCall{}
+	}
 	if hasDocs {
 		system = docsSystemPrompt
 		docsPassageOrder(raw, passages)
@@ -417,7 +424,11 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	var conversation []Message
 	for {
 		conversation = append([]Message{{"system", system}}, messages...)
-		response, e := g.request(ctx, "POST", "/tokenize", map[string]any{"model": selectedModel, "messages": conversation, "add_generation_prompt": true, "chat_template_kwargs": map[string]bool{"enable_thinking": false}})
+		fit := map[string]any{"model": selectedModel, "messages": conversation, "add_generation_prompt": true, "chat_template_kwargs": map[string]bool{"enable_thinking": false}}
+		if tools != nil {
+			fit["tools"] = tools
+		}
+		response, e := g.request(ctx, "POST", "/tokenize", fit)
 		if e != nil {
 			s.modelFail("Model unavailable")
 			return
@@ -468,6 +479,11 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	if !settings.reuse {
 		payload["cache_salt"] = randomHex(32)
+	}
+	if tools != nil {
+		payload["tools"] = tools
+		payload["tool_choice"] = "auto"
+		payload["parallel_tool_calls"] = false
 	}
 	s.traceRequest("Chat", payload, settings)
 	response, e := g.request(ctx, "POST", "/v1/chat/completions", payload)

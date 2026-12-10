@@ -78,7 +78,7 @@ ThreadingHTTPServer(('127.0.0.1', 8000), Handler).serve_forever()
                     'VLLM_BASE_MODEL_NAME', 'LORA_ADAPTER_PATH', 'MAX_LORA_RANK',
                     'CPU_OFFLOAD_GB', 'MAX_NUM_SEQS', 'MAX_MODEL_LEN', 'CHAT_GATEWAY_IMPLEMENTATION',
                     'CHAT_WEB_SEARCH_ENABLED', 'CHAT_WEB_SEARCH_MODEL_VERIFIED',
-                    'CHAT_WEB_SEARCH_TOOL_PARSER', 'CHAT_WEB_SEARCH_VERIFIED_MODEL',
+                    'CHAT_WEB_SEARCH_TOOL_PARSER', 'CHAT_WEB_SEARCH_VERIFIED_MODEL', 'CHAT_IMAGE_GENERATION_ENABLED',
                     'KV_OFFLOAD_CPU_GIB', 'CUDA_DECODE_GRAPHS', 'KV_RUNTIME_OBSERVE', 'KV_RUNTIME_PROOF'):
             self.env.pop(key, None)
         self.env.update(self.four_bit_environment())
@@ -401,6 +401,25 @@ def hf_hub_download(model_id, filename, revision, local_dir):
     def test_web_search_uses_only_explicitly_selected_parser(self):
         args = self.engine_args(CHAT_WEB_SEARCH_ENABLED='true', CHAT_WEB_SEARCH_MODEL_VERIFIED='true',
                                 CHAT_WEB_SEARCH_VERIFIED_MODEL='qwen-4bit', CHAT_WEB_SEARCH_TOOL_PARSER='fixture-parser')
+        self.assertIn('--enable-auto-tool-choice', args)
+        self.assertEqual(args[args.index('--tool-call-parser') + 1], 'fixture-parser')
+
+    def test_image_generation_requires_a_tool_call_parser(self):
+        self.start(CHAT_IMAGE_GENERATION_ENABLED='true')
+        output = self.process.communicate(timeout=10)[0]
+        self.assertEqual(self.process.returncode, 1)
+        self.assertIn('Image generation requires a tool-call parser', output)
+        self.closed(8000)
+
+    def test_image_generation_rejects_values_other_than_true_or_false(self):
+        self.start(CHAT_IMAGE_GENERATION_ENABLED='yes', CHAT_WEB_SEARCH_TOOL_PARSER='fixture-parser')
+        output = self.process.communicate(timeout=10)[0]
+        self.assertEqual(self.process.returncode, 1)
+        self.assertIn('CHAT_IMAGE_GENERATION_ENABLED must be true or false', output)
+
+    def test_image_generation_enables_tool_calling_with_web_search_off(self):
+        args = self.engine_args(CHAT_IMAGE_GENERATION_ENABLED='true', CHAT_WEB_SEARCH_ENABLED='false',
+                                CHAT_WEB_SEARCH_MODEL_VERIFIED='false', CHAT_WEB_SEARCH_TOOL_PARSER='fixture-parser')
         self.assertIn('--enable-auto-tool-choice', args)
         self.assertEqual(args[args.index('--tool-call-parser') + 1], 'fixture-parser')
 

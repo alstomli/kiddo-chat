@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { cloudPayload } from '../src/lib/cloud-history';
 import { MODEL } from '../src/lib/models';
+import { GENERATED_IMAGE_VERSION } from '../src/lib/generated-image';
+import { IMAGE_SIZES, MAX_IMAGE_PROMPT_LENGTH, MAX_IMAGE_SEED, jobIdPattern } from '../src/lib/image-generation';
 
 const MIGRATIONS = join(import.meta.dirname, '..', 'supabase', 'migrations');
 function latestFunctionBody(name: string) {
@@ -105,4 +107,43 @@ test('cloud payload web search fields are accepted by the SQL web metadata white
   assert.ok(metadata?.sources[0], 'sample keeps its web search metadata');
   assertAccepted(Object.keys(metadata), keysMatching(resultSql, /'(\w+)',(?:1|run|p->>|sources)/g));
   assertAccepted(Object.keys(metadata.sources[0]), keysMatching(sourceSql, /'(\w+)',(?:run|source->>)/g));
+});
+
+const pictureMessage = cloudPayload({
+  id: 'chat', title: 'title', updatedAt: 1, model: '4bit',
+  messages: [{ id: 'a', role: 'assistant', content: 'Here is your fox.', state: 'complete', model: '4bit',
+    generatedImage: { version: GENERATED_IMAGE_VERSION, prompt: 'A paper-cut fox', width: 1024, height: 1024, seed: 42, jobId: 'job-1' } }],
+}).messages[0];
+const currentImageSql = between(assistantSql, `image->'version' = '${GENERATED_IMAGE_VERSION}'::jsonb then`, '\n      elsif ');
+
+test('cloud payload picture metadata of the current version is accepted by the SQL cleaner whitelist, and the reply text is kept', () => {
+  assert.ok(pictureMessage.generatedImage, 'sample keeps its picture metadata');
+  assertAccepted(Object.keys(pictureMessage), [...baseKeys, ...builtKeys(assistantSql)]);
+  const sqlKeys = keysMatching(currentImageSql, /'(\w+)',(?:image->|\d)/g);
+  assert.deepEqual(sorted(sqlKeys), sorted(Object.keys(pictureMessage.generatedImage)), 'SQL keeps exactly the picture fields the client sends');
+  assert.doesNotMatch(currentImageSql, /'content',''/, 'a picture reply keeps its short line of text');
+});
+
+test('the SQL cleaner checks picture sizes, seeds and job IDs by the same rules as the client', () => {
+  const sizes = [...currentImageSql.matchAll(/'\[(\d+),(\d+)\]'::jsonb/g)].map(([, width, height]) => `${width}x${height}`);
+  assert.deepEqual(sorted(sizes), sorted(IMAGE_SIZES.map(size => `${size.width}x${size.height}`)));
+  assert.ok(currentImageSql.includes(`> ${MAX_IMAGE_SEED}`), 'SQL bounds the seed at the image model maximum');
+  assert.ok(currentImageSql.includes(`'${jobIdPattern.source}'`), 'SQL checks job IDs with the client pattern');
+  assert.ok(currentImageSql.includes(`> ${MAX_IMAGE_PROMPT_LENGTH}`), 'SQL bounds the image prompt as the client does');
+});
+
+function latestMigrationDefining(signature: string) {
+  const files = readdirSync(MIGRATIONS).filter(file => file.endsWith('.sql')).sort().reverse();
+  return files.find(file => readFileSync(join(MIGRATIONS, file), 'utf8').includes(signature));
+}
+
+test('the history RPCs the client calls are defined, and the RPCs older clients call refuse rows holding pictures', () => {
+  const file = latestMigrationDefining('function public.get_chat_history_v3(');
+  assert.ok(file, 'a migration defines get_chat_history_v3');
+  const sql = readFileSync(join(MIGRATIONS, file), 'utf8');
+  assert.ok(sql.includes('create or replace function public.save_chat_v3('), 'the same migration creates save_chat_v3');
+  const olderReader = between(sql, 'function public.get_chat_history_v2(', '$$;');
+  const olderWriter = between(sql, 'function public.save_chat_v2(', '$$;');
+  for (const older of [olderReader, olderWriter]) assert.ok(older.includes(`value->'generatedImage'->'version' = '${GENERATED_IMAGE_VERSION}'::jsonb`), 'an older client never erases or misreads a picture');
+  assert.match(olderWriter, /'status','conflict'/);
 });

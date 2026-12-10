@@ -36,6 +36,20 @@ _Avoid_: quantized model, AWQ model, small model, 4-bit model
 The model name a client asks for, mapping to the 4-bit base.
 _Avoid_: model ID, model name, served name
 
+### Images
+
+**Image request**:
+What a person asks for in a conversation when they want a picture, in their own words.
+_Avoid_: image prompt, generation request
+
+**Image prompt**:
+The text the chat model writes from an image request and hands to the image model.
+_Avoid_: rewritten prompt, FLUX prompt, enhanced prompt
+
+**Image model**:
+The text-to-image model (FLUX.1-dev) that draws a picture from an image prompt. It is not a profile.
+_Avoid_: FLUX backend, image server, image profile
+
 ### Operations
 
 **Acceptance**:

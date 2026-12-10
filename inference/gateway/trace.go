@@ -115,6 +115,13 @@ func (s *chatState) traceRequest(phase string, payload map[string]any, settings 
 	if messages, ok := snapshot["messages"].([]any); ok {
 		for _, item := range messages {
 			m, _ := item.(map[string]any)
+			calls, _ := m["tool_calls"].([]any)
+			for _, call := range calls {
+				c, _ := call.(map[string]any)
+				if f, ok := c["function"].(map[string]any); ok && f["name"] != "search_web" && f["name"] != "read_page" {
+					delete(f, "arguments")
+				}
+			}
 			if parts, ok := m["content"].([]any); ok {
 				for _, part := range parts {
 					p, _ := part.(map[string]any)
@@ -171,10 +178,11 @@ func (s *chatState) traceResponse(raw any) {
 										}
 										if fn, ok := call["function"].(map[string]any); ok {
 											f := map[string]any{}
-											for _, field := range []string{"name", "arguments"} {
-												if x, ok := fn[field]; ok {
-													f[field] = x
-												}
+											if x, ok := fn["name"]; ok {
+												f["name"] = x
+											}
+											if x, ok := fn["arguments"]; ok && (fn["name"] == "search_web" || fn["name"] == "read_page") {
+												f["arguments"] = x
 											}
 											safe["function"] = f
 										}

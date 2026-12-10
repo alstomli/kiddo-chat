@@ -262,6 +262,75 @@ for (const missing of ['202611110004_versioned_image_history_writes.sql', '20261
   });
 }
 
+const PICTURE_HISTORY = '202612100001_picture_history.sql';
+const pictureChat = (generatedImage = { version: 3, prompt: 'A paper-cut fox, jianzhi style', width: 832, height: 1216, seed: 4294967295, jobId: 'job-1' }) => {
+  const c = chat('Draw a fox');
+  c.messages[1] = { ...c.messages[1], content: 'Here is your fox.', generatedImage };
+  return c;
+};
+
+await check('picture history keeps current picture metadata and the reply text, still accepts retired image metadata, and rejects bad pictures', async () => {
+  const f = await fixture();
+  try {
+    const user = await f.addUser(); await f.as(user);
+    const saveV3 = (id, payload, revision = 0) => rpc(f.db, 'save_chat_v3($1,$2,$3,$4,$5)', [id, payload, revision, randomUUID(), new Date().toISOString()]);
+    const getV3 = id => rpc(f.db, 'get_chat_history_v3($1)', [id]);
+    const id = randomUUID(), payload = pictureChat();
+    payload.messages[1].generatedImage.image_base64 = 'PRIVATE_BYTES';
+    payload.messages.push({ id: randomUUID(), role: 'assistant', content: '', state: 'complete', model: '4bit', generatedImage: { version: 1, prompt: 'a fox', requestId: 'request-1', jobId: 'job-1', status: 'completed' } });
+    assert.equal((await saveV3(id, payload)).status, 'saved');
+    const stored = (await getV3(id)).payload.messages;
+    assert.deepEqual(stored[1].generatedImage, { version: 3, prompt: 'A paper-cut fox, jianzhi style', width: 832, height: 1216, seed: 4294967295, jobId: 'job-1' });
+    assert.equal(stored[1].content, 'Here is your fox.');
+    assert.equal(stored[2].generatedImage.version, 1, 'retired image metadata keeps its existing handling');
+    const withoutSeed = pictureChat({ version: 3, prompt: 'A fox', width: 1024, height: 1024 });
+    const seedless = randomUUID(); assert.equal((await saveV3(seedless, withoutSeed)).status, 'saved');
+    assert.deepEqual((await getV3(seedless)).payload.messages[1].generatedImage, { version: 3, prompt: 'A fox', width: 1024, height: 1024 });
+    const good = { version: 3, prompt: 'A fox', width: 1216, height: 832, seed: 0, jobId: 'job-2' };
+    for (const bad of [{ width: 1000 }, { width: undefined }, { width: 832, height: 832 }, { width: '1216' }, { prompt: ' ' }, { prompt: ' A fox' }, { prompt: 'x'.repeat(2001) }, { prompt: 7 },
+      { seed: -1 }, { seed: 4294967296 }, { seed: 1.5 }, { seed: '1' }, { seed: null }, { jobId: '-job' }, { jobId: 'a'.repeat(129) }, { jobId: 7 }]) {
+      const picture = { ...good, ...bad }; for (const key of Object.keys(picture)) if (picture[key] === undefined) delete picture[key];
+      await assert.rejects(saveV3(randomUUID(), pictureChat(picture)), /Invalid image metadata/, JSON.stringify(bad));
+    }
+  } finally { await f.db.close(); }
+});
+
+await check('older clients get a reload error or a conflict for a chat holding a picture, never a silent erase', async () => {
+  const f = await fixture();
+  try {
+    const user = await f.addUser(); await f.as(user); const { save, get } = await helpers(f);
+    const id = randomUUID();
+    assert.equal((await rpc(f.db, 'save_chat_v3($1,$2,$3,$4,$5)', [id, pictureChat(), 0, randomUUID(), new Date().toISOString()])).status, 'saved');
+    const before = await rpc(f.db, 'get_chat_history_v3($1)', [id]);
+    await assert.rejects(rpc(f.db, 'get_chat_history_v2($1,$2,$3)', [id, 2, 100]), /Reload Kiddo Chat to open pictures/, 'even a page without the picture');
+    await assert.rejects(get(id), /Reload Kiddo Chat to open pictures/);
+    assert.deepEqual(await rpc(f.db, 'save_chat_v2($1,$2,$3,$4,$5)', [id, chat('erased'), 1, randomUUID(), new Date().toISOString()]), { status: 'conflict', revision: 1 });
+    assert.equal((await save(id, chat('erased'), 1)).status, 'conflict');
+    assert.deepEqual(await rpc(f.db, 'get_chat_history_v3($1)', [id]), before);
+    const plain = randomUUID();
+    assert.equal((await rpc(f.db, 'save_chat_v2($1,$2,$3,$4,$5)', [plain, chat('plain'), 0, randomUUID(), new Date().toISOString()])).status, 'saved', 'older clients keep working on chats without pictures');
+    assert.equal((await rpc(f.db, 'get_chat_history_v2($1)', [plain])).revision, 1);
+    assert.equal((await save(plain, chat('plain again'), 1)).status, 'saved');
+    await f.admin();
+    const sql = await readFile(`${root}/supabase/migrations/${PICTURE_HISTORY}`, 'utf8');
+    await f.db.exec(sql);
+    await f.as(user);
+    assert.equal((await rpc(f.db, 'save_chat_v3($1,$2,$3,$4,$5)', [id, pictureChat(), 1, randomUUID(), new Date().toISOString()])).status, 'saved', 'reapplying the migration keeps save_chat_v3 a plain saver');
+  } finally { await f.db.close(); }
+});
+
+await check('picture history refuses to run before the 4-bit-only history migration and changes nothing', async () => {
+  const f = await fixture({ until: FOUR_BIT_ONLY });
+  try {
+    const cleaner = async () => (await f.db.query("select pg_get_functiondef('public.clean_chat_payload(jsonb)'::regprocedure) d")).rows[0].d;
+    const before = await cleaner();
+    await assert.rejects(f.db.exec(await readFile(`${root}/supabase/migrations/${PICTURE_HISTORY}`, 'utf8')), /202612010001_4bit_only_history[.]sql/);
+    await f.db.exec('rollback');
+    assert.equal(await cleaner(), before);
+    assert.equal((await f.db.query("select to_regprocedure('public.save_chat_v3(uuid,jsonb,bigint,uuid,timestamptz)') p")).rows[0].p, null);
+  } finally { await f.db.close(); }
+});
+
 await check('atomic chat count cap, LRU eviction, protected current chat, pagination, stale deletion and rollback', async () => {
   const f = await fixture();
   try {

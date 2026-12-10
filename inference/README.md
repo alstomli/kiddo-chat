@@ -180,6 +180,10 @@ Authenticated `/health` includes `settingsVersion: 1` and `limits`. Its context 
 
 Roll out with the flag enabled on a test Pod first. Ask a question that depends on a known test image and compare the tokenizer count with the completion's reported prompt tokens for the same prompt. Repeat with a different image and with a text-only request before enabling the flag on the live Pod.
 
+### Image prompts
+
+`CHAT_IMAGE_GENERATION_ENABLED=true` lets the chat model on the `qwen-4bit` alias write an image prompt through a `generate_image` tool. The reply ends with the model's short line and one versioned `image-prompt` SSE event; the gateway never calls RunPod. It needs `CHAT_WEB_SEARCH_TOOL_PARSER`, and the deploy step turns both on for the 4-bit Pod. The event contract is in [docs/IMAGE-PROMPT.md](docs/IMAGE-PROMPT.md).
+
 ## Opt-in development token diagnostics
 
 `CHAT_DIAGNOSTICS_ENABLED=true` enables diagnostic capability on the gateway; it defaults off. `/health` reports `diagnosticsVersion: 1` when enabled and `0` otherwise. Authenticated chat callers additionally send `X-Chat-Diagnostics: 1` per request. A disabled gateway rejects that header with 403, and normal requests neither emit diagnostics nor request extra usage. The matching development/Preview frontend must also opt in. Do not enable this by default for a normal production deployment.
