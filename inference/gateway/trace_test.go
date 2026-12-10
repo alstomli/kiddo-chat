@@ -68,7 +68,7 @@ func TestTraceActualFittedRequestsAndImmutablePhases(t *testing.T) {
 				_ = json.NewDecoder(r.Body).Decode(&payload)
 				if r.URL.Path == "/tokenize" {
 					if !web && len(payload["messages"].([]any)) > 2 {
-						io.WriteString(w, `{"count":40900}`)
+						io.WriteString(w, `{"count":98200}`)
 					} else {
 						io.WriteString(w, `{"count":10}`)
 					}

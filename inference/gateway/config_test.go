@@ -28,7 +28,7 @@ func healthModel(t *testing.T, c Config, alias string) string {
 	t.Helper()
 	_, server := testGateway(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models" {
-			io.WriteString(w, `{"data":[{"id":"`+alias+`","max_model_len":40960}]}`)
+			io.WriteString(w, `{"data":[{"id":"`+alias+`","max_model_len":102400}]}`)
 			return
 		}
 		basicUpstream(w, r)

@@ -25,7 +25,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{Upstream: "http://127.0.0.1:8000", Model: "qwen-4bit", Context: 40960, Concurrency: 2, QueueLimit: 6, RateLimit: 20, UserConcurrency: 1, UserQueueLimit: 1, UserRateLimit: 6, RequireUserID: true}
+	return Config{Upstream: "http://127.0.0.1:8000", Model: "qwen-4bit", Context: 102400, Concurrency: 2, QueueLimit: 6, RateLimit: 20, UserConcurrency: 1, UserQueueLimit: 1, UserRateLimit: 6, RequireUserID: true}
 }
 func envDefault(k, fallback string) string {
 	if v, ok := os.LookupEnv(k); ok {
