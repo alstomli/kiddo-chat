@@ -94,17 +94,45 @@ end;
 $$;
 revoke all on function public.clean_chat_payload(jsonb) from public, anon, authenticated;
 
-do $$
-declare original_definition text;
+-- save_chat_v3 is the saver unchanged since 202611080002_cloud_history.sql (save_chat_v2 was a copy of it);
+-- only its name is new. save_chat_v2 below now delegates to it.
+create or replace function public.save_chat_v3(p_id uuid, p_payload jsonb, p_revision bigint, p_operation uuid, p_created_at timestamptz default null) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := auth.uid(); existing public.chat_history; cleaned jsonb; bytes integer; total bigint; chats integer; victim uuid; evicted jsonb := '[]'; guard jsonb;
 begin
-  if pg_catalog.to_regprocedure('public.save_chat_v3(uuid,jsonb,bigint,uuid,timestamptz)') is null then
-    original_definition := pg_catalog.pg_get_functiondef('public.save_chat_v2(uuid,jsonb,bigint,uuid,timestamptz)'::regprocedure);
-    if position('CREATE OR REPLACE FUNCTION public.save_chat_v2(' in original_definition) <> 1 or
-      position('public.save_chat_v3(' in original_definition) > 0 then
-      raise exception 'Cannot copy the history saver safely';
-    end if;
-    execute replace(original_definition, 'CREATE OR REPLACE FUNCTION public.save_chat_v2(', 'CREATE OR REPLACE FUNCTION public.save_chat_v3(');
+  if not public.chat_session_active() then raise exception 'Authentication required' using errcode='42501'; end if;
+  if p_id is null or p_operation is null or p_revision is null or p_revision<0 then raise exception 'Invalid save'; end if;
+  insert into public.chat_history_accounts values(u) on conflict do nothing;
+  perform 1 from public.chat_history_accounts where user_id=u for update;
+  if exists(select 1 from public.chat_history_deleted where user_id=u and id=p_id) then return jsonb_build_object('status','deleted'); end if;
+  if octet_length(convert_to(p_payload::text,'UTF8'))>2100000 then return jsonb_build_object('status','oversized'); end if;
+  cleaned := public.clean_chat_payload(p_payload) || jsonb_build_object('id',p_id);
+  select * into existing from public.chat_history where user_id=u and id=p_id;
+  if existing.last_operation=p_operation then
+    if existing.payload<>cleaned then return jsonb_build_object('status','conflict','revision',existing.revision); end if;
+    return jsonb_build_object('status','saved','revision',existing.revision,'evicted','[]'::jsonb,'usage',public.chat_history_usage());
   end if;
+  if existing.id is null and p_revision>0 then return jsonb_build_object('status','deleted'); end if;
+  if existing.id is null and (p_created_at is null or p_created_at < now()-interval '24 hours' or p_created_at > now()+interval '1 minute') then return jsonb_build_object('status','expired'); end if;
+  if existing.id is null and (select count(*) from public.chat_history_deleted where user_id=u)>=1000 then return jsonb_build_object('status','create_limited'); end if;
+  if coalesce(existing.revision,0)<>p_revision then return jsonb_build_object('status','conflict','revision',existing.revision); end if;
+  bytes := octet_length(convert_to(cleaned::text,'UTF8'));
+  if bytes>2000000 then return jsonb_build_object('status','oversized'); end if;
+  -- Every write measures as well as the daily job; never trust a day-old measurement.
+  guard := public.measure_chat_storage();
+  if (guard->>'paused')::boolean then return jsonb_build_object('status','paused'); end if;
+  select coalesce(sum(payload_bytes),0),count(*) into total,chats from public.chat_history where user_id=u and id<>p_id;
+  while total+bytes>2000000 or chats+1>50 loop
+    select id into victim from public.chat_history where user_id=u and id<>p_id order by last_messaged_at,id limit 1;
+    if victim is null then raise exception 'Quota calculation failed'; end if;
+    insert into public.chat_history_deleted(user_id,id) values(u,victim) on conflict do nothing;
+    delete from public.chat_history where user_id=u and id=victim;
+    evicted := evicted || jsonb_build_array(victim);
+    select coalesce(sum(payload_bytes),0),count(*) into total,chats from public.chat_history where user_id=u and id<>p_id;
+  end loop;
+  insert into public.chat_history(user_id,id,payload,payload_bytes,last_operation) values(u,p_id,cleaned,bytes,p_operation)
+    on conflict(user_id,id) do update set payload=excluded.payload,payload_bytes=excluded.payload_bytes,last_operation=excluded.last_operation,
+      revision=public.chat_history.revision+1,last_messaged_at=clock_timestamp() returning * into existing;
+  return jsonb_build_object('status','saved','revision',existing.revision,'evicted',evicted,'usage',public.chat_history_usage());
 end;
 $$;
 revoke all on function public.save_chat_v3(uuid,jsonb,bigint,uuid,timestamptz) from public,anon;
