@@ -12,7 +12,7 @@ Use this when the Pod serving the 4-bit model moves to another Pod: its machine 
    python scripts/deploy-runpod.py copy-env <old-pod> <new-pod>
    ```
 
-   It keeps the new Pod's own `JUPYTER_PASSWORD`, restarts the Pod, runs the live chat check against the new Pod, and restores the new Pod's previous image and settings if the check fails.
+   It refuses a target with `JUPYTER_ENABLED=true`, because Runpod's API never reports `JUPYTER_PASSWORD` and sending settings would remove it; for such a Pod, copy the settings in the Runpod console (or create the Pod from the same template). Otherwise it restarts the Pod, runs the live chat check against the new Pod, and restores the new Pod's previous image and settings if the check fails.
 4. Check the metrics relay:
 
    ```bash

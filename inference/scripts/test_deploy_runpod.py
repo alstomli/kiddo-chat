@@ -241,6 +241,26 @@ class DeploymentTests(unittest.TestCase):
                          'Image generation needs the tool-call parser even with web search off')
         self.assertEqual(patched['image'], IMAGE)
 
+    def test_settings_change_is_refused_when_runpod_hides_the_jupyter_password(self):
+        # Runpod never reports JUPYTER_PASSWORD, and sending settings replaces all of them,
+        # so a settings change would drop it and the launcher would refuse to start.
+        pod_env = {'MODEL_PROFILE': '4bit', 'MAX_NUM_SEQS': '2', 'JUPYTER_ENABLED': 'true'}
+        for extra in ({}, {'DEPLOY_MAX_NUM_SEQS': '4'}):
+            with self.subTest(extra=extra), self.assertRaisesRegex(RuntimeError, 'JUPYTER_PASSWORD'):
+                self.deploy_against_fake_runpod({**ENV, **extra}, pod_env)
+
+    def test_settings_change_proceeds_when_jupyter_is_off_or_its_password_is_reported(self):
+        for jupyter in ({'JUPYTER_ENABLED': 'false'}, {}, {'JUPYTER_ENABLED': 'true', 'JUPYTER_PASSWORD': 'fixture-secret'}):
+            with self.subTest(jupyter=jupyter):
+                pod_env = {'MODEL_PROFILE': '4bit', **jupyter}
+                patched, _ = self.deploy_with_live_check(ENV, pod_env)
+                self.assertEqual(patched['env'], {**pod_env, **IMAGE_ON})
+
+    def test_image_only_deploy_never_needs_the_jupyter_password(self):
+        pod_env = {'MODEL_PROFILE': '4bit', 'JUPYTER_ENABLED': 'true', **IMAGE_ON}
+        patched, _ = self.deploy_with_live_check(ENV, pod_env)
+        self.assertEqual(patched, {'image': IMAGE})
+
     def test_pod_with_image_generation_on_gets_an_image_only_deploy(self):
         pod_env = {'MODEL_PROFILE': '4bit', **IMAGE_ON}
         patched, _ = self.deploy_with_live_check(ENV, pod_env)
@@ -422,6 +442,17 @@ class PodCommandTests(unittest.TestCase):
             with self.subTest(argv=argv), self.assertRaises((ValueError, RuntimeError, SystemExit)), \
                     redirect_stderr(io.StringIO()):
                 deploy.cli(['set-env', *argv])
+        apply.assert_not_called()
+
+    @patch.object(deploy, 'deploy_image')
+    @patch.object(deploy, 'api')
+    def test_set_env_and_copy_env_refuse_a_jupyter_pod_whose_password_runpod_hides(self, api, apply, summary):
+        hidden = {'image': PREVIOUS, 'status': 'RUNNING', 'env': {'MODEL_PROFILE': '4bit', 'JUPYTER_ENABLED': 'true'}}
+        source = {**POD_A, 'image': IMAGE, 'env': {**POD_A['env'], 'JUPYTER_ENABLED': 'true'}}
+        api.side_effect = lambda method, path, body=None: source if path == '/pods/poda' else hidden
+        for argv in (['set-env', 'podb', 'METRICS_ENABLED=true'], ['copy-env', 'poda', 'podb']):
+            with self.subTest(argv=argv), self.assertRaisesRegex(RuntimeError, 'JUPYTER_PASSWORD'):
+                deploy.cli(argv)
         apply.assert_not_called()
 
     @patch.object(deploy, 'deploy_image')

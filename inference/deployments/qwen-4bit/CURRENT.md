@@ -6,10 +6,10 @@ Accepted **November 20, 2026** on its own Pod (`kdm8qghqezo72e`, since replaced;
 
 | Item | Value |
 | --- | --- |
-| Pod / GPU | `pw3jq3pjqq3iks` (`Qwen3.8-27B 4bit-migration-3`) / NVIDIA RTX PRO 4500 Blackwell (32 GB), 1 GPU, EU-CZ-1 |
+| Pod / GPU | `wfarftdfbx95z0` (`Qwen3.8-27B 4bit-migration-4`) / NVIDIA RTX PRO 4500 Blackwell (32 GB), 1 GPU, EU-CZ-1 |
 | Volume | global network volume `melodic_lavender_mandrill` at `/workspace` |
-| Release | `0.22.0`, built from [`611fcaf`](https://github.com/alstomli/llm-inference-server/commit/611fcaf5669ddcdd21fd547bf18e03a93e11d219) by the [release run](https://github.com/alstomli/llm-inference-server/actions/runs/44677730887) |
-| Image | `zihan000/qwen-inference@sha256:76d381db56d038f79745f5f36a6f1a2cbaae3d66e922be6a75a4ca8e2c23ec06` |
+| Release | `0.24.0`, built from [`f827290`](https://github.com/alstomli/kiddo-chat/commit/f82729094c47811f39d774ad91ffd4b56f2d5014) by the [release run](https://github.com/alstomli/kiddo-chat/actions/runs/48602320250) |
+| Image | `zihan000/qwen-inference@sha256:b7def7225179966bb6bf064ee07b08bbbc468d0fc552954609ef32176041969a` |
 | Checkpoint | `RedHatAI/Qwen3.8-27B-INT4` at `71dface38d4cbfa34121f1d446d4a0fa1025f13c`, compressed-tensors W4A16 with vision tower ([ADR 0009](../../../docs/adr/0009-int4-w4a16-for-4bit-profile.md)) |
 | `MODEL_PROFILE` / alias | `4bit` (required by release `0.22.0`: its launcher defaults a missing value to `bf16` and its gateway reads it; merged source ignores it, so only a release built from it can do without it) / `qwen-4bit` |
 | `MAX_NUM_SEQS` | 6 |
@@ -19,6 +19,7 @@ Accepted **November 20, 2026** on its own Pod (`kdm8qghqezo72e`, since replaced;
 | `GPU_MEMORY_UTILIZATION` / CPU weight offload | 0.90 / none |
 | Image input, diagnostics | on |
 | Web search | on for `qwen-4bit` (`qwen3_xml` parser, Tavily key from the `prod` environment) |
+| Image generation | on (`CHAT_IMAGE_GENERATION_ENABLED`, [IMAGE-PROMPT.md](../../docs/IMAGE-PROMPT.md)); the Chat app draws with the FLUX.1-dev endpoint `flux_dev_worker_v2` |
 
 The Pod's settings come from its environment, not this page: concurrency is set with the deploy script's `DEPLOY_MAX_NUM_SEQS`, which also drops explicit gateway slot overrides so the gateway follows the engine.
 
@@ -51,6 +52,7 @@ Before enabling web search, `qwen-4bit` was checked against the Pod's private vL
 - [Staged web search](https://github.com/alstomli/llm-inference-server/actions/runs/44682124082) and [enabled it for `qwen-4bit`](https://github.com/alstomli/llm-inference-server/actions/runs/44682827432) on 0.22.0; both passed the live checks.
 - An [earlier staged deploy](https://github.com/alstomli/llm-inference-server/actions/runs/44680097781) rolled back automatically because Runpod v2 omits empty settings from its environment report (#68); rollback passed its checks.
 - Concurrency 6 and 7 were applied with the deploy script; the Pod was returned to 6 after the 7 run.
+- December 10, 2026: release `0.24.0` (image generation) on `wfarftdfbx95z0`. The [deploy run](https://github.com/alstomli/kiddo-chat/actions/runs/48604144345) turned image generation on by sending the Pod's settings, which removed `JUPYTER_PASSWORD` (Runpod never reports it), so the launcher refused to start and the Pod restarted in a loop. The run was cancelled before its rollback, which would have sent the same settings; the owner re-entered the password in the Runpod console and the Pod started. The deploy script now refuses any settings change on a Pod with `JUPYTER_ENABLED=true`. Checks that passed afterwards: the live chat check (model ready, reply streamed), a gateway image request that ended with one portrait `image-prompt` event, and on the live site a landscape picture drawn by `flux_dev_worker_v2`, saved to cloud history as version 3 with its seed, redrawn identically by Show again after a reload, a jianzhi portrait follow-up drawn from the conversation, and an ordinary question answered with no picture.
 
 ## Pod migration
 
@@ -70,4 +72,8 @@ On December 1, 2026 the 4bit workload moved from `hdcg60ujvst92a` to `pw3jq3pjqq
 
 Updated with this move: `prod` variable `RUNPOD_4BIT_POD_ID`, the Railway Prometheus `RUNPOD_4BIT_POD_ID` (followed by a deploy of the service) and the hosted Chat app's `RUNPOD_4BIT_CHAT_URL` on Vercel Production (followed by a Production redeploy), and the owner's local `chat/.env.local`. Checks that passed: the Prometheus target `pw3jq3pjqq3iks-8889.proxy.runpod.net` is up with the `4bit` profile label, and the Grafana deployment check passes for `4bit`. Not run: the live chat check script and the acceptance harness; the acceptance figures above were measured on an earlier Pod with the same image and settings. Two checks from [Pod migration](../../docs/POD-MIGRATION.md) were not verified when this was written on December 1, 2026, so they are unverified: the signed-in production `/api/status` readiness result, and the Pod the default dashboard selects. The old Pod is stopped, not terminated.
 
-The moves recorded here form one chain: `kdm8qghqezo72e`, `8l7n75h7m4tma8`, `stfd3sdb8furvq`, `hdcg60ujvst92a`, `pw3jq3pjqq3iks`. No record of a move is missing.
+On December 10, 2026 the 4bit workload moved from `pw3jq3pjqq3iks` to `wfarftdfbx95z0` (`Qwen3.8-27B 4bit-migration-4`). The owner created the new Pod with the same GPU type, data center (EU-CZ-1), global network volume at `/workspace`, ports and settings, on release `0.23.0`, so `copy-env` was not run. The model, chat token and metrics token carried over on the volume.
+
+Updated with this move: `prod` variable `RUNPOD_4BIT_POD_ID`, the Railway Prometheus `RUNPOD_4BIT_POD_ID` (followed by a deploy of the service), the hosted Chat app's `RUNPOD_4BIT_CHAT_URL` on Vercel Production (the Production deploy of the image-generation merge picked it up), and the owner's local `chat/.env.local`. Checks that passed: the Prometheus target `wfarftdfbx95z0-8889.proxy.runpod.net` is up with the `4bit` profile label and the Grafana deployment check passes for `4bit`; the live chat check passes; the live site reports the model online and answers signed-in requests. Not run: the acceptance harness. The old Pod is stopped, not terminated.
+
+The moves recorded here form one chain: `kdm8qghqezo72e`, `8l7n75h7m4tma8`, `stfd3sdb8furvq`, `hdcg60ujvst92a`, `pw3jq3pjqq3iks`, `wfarftdfbx95z0`. No record of a move is missing.

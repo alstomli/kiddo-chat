@@ -52,6 +52,20 @@ def api(method, path, body=None):
         raise RuntimeError(f'Runpod API {method} connection failed') from None
 
 
+def require_jupyter_password(env):
+    """Refuse a settings change that would drop the Pod's Jupyter password.
+
+    Runpod never reports JUPYTER_PASSWORD, and sending settings replaces all of them, so
+    the change would leave JUPYTER_ENABLED=true without a password and the launcher
+    would refuse to start.
+    """
+    if (env.get('JUPYTER_ENABLED') in ('true', '1')
+            and not env.get('JUPYTER_PASSWORD') and not env.get('JUPYTER_TOKEN')):
+        raise RuntimeError('Runpod does not report this Pod\'s JUPYTER_PASSWORD, so changing its settings '
+                           'would remove it and the Pod would not start. Change the settings in the Runpod '
+                           'console, or set JUPYTER_ENABLED=false there first.')
+
+
 def summary(message):
     print(message, flush=True)
     if os.environ.get('GITHUB_STEP_SUMMARY'):
@@ -215,6 +229,7 @@ def main():
     if web_action != 'keep':
         target_env = web_environment(target_env, web_action, verified_alias, os.environ.get('TAVILY_API_KEY', ''))
     if changes_env:
+        require_jupyter_password(previous_env)
         target_env.update(IMAGE_GENERATION)
     if image == previous and target_env == previous_env and not first_release:
         raise RuntimeError('Requested image is already configured')
@@ -283,6 +298,7 @@ def apply_settings(pod, image, env, previous_image, previous_env):
     base = f'https://{pod}-8001.proxy.runpod.net'
     os.environ[CHAT_URL] = base
     path = '/pods/' + pod
+    require_jupyter_password(env)
     sequences = env.get('MAX_NUM_SEQS')
     concurrency = int(sequences) if sequences in CONCURRENCIES else None
     try:

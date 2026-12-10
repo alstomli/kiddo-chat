@@ -27,6 +27,9 @@ The deploy step (`scripts/deploy-runpod.py`, run by the deploy workflow) sets
 `CHAT_IMAGE_GENERATION_ENABLED=true` and `CHAT_WEB_SEARCH_TOOL_PARSER=qwen3_xml` on the
 4-bit Pod when either is missing, keeps every other setting, and restores the previous
 settings if the deploy fails.
+It refuses to do so on a Pod with `JUPYTER_ENABLED=true`, because Runpod never reports
+`JUPYTER_PASSWORD` and the change would remove it; turn the switch on in the Runpod
+console for such a Pod.
 
 ## The tool
 
