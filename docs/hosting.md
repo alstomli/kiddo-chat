@@ -10,7 +10,7 @@ Only the Chat app deploys on merge. Inference and Monitoring change only when so
 - **Code:** Vercel's Git integration builds `chat/` (the project's root directory) from `alstomli/kiddo-chat`. Every push to a branch builds a Preview deployment; a push to `main` builds and promotes Production. A failing Next.js build (type errors included) leaves Production on the previous deployment.
 - **A merge to `main`:** redeploys the Chat app with the merged `chat/` code and the Production settings as they stand. It leaves Vercel settings, the Supabase schema and everything outside `chat/` untouched.
 - **Settings (Production; Preview holds values only for a few named branches):**
-  - Read by the app: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `CHAT_DIAGNOSTICS_ENABLED`, and write-only `RUNPOD_4BIT_CHAT_URL`, `RUNPOD_4BIT_CHAT_TOKEN`, `CHAT_PREVIEW_MODE`. The chat URLs and tokens: see Pod migration. Meanings: `chat/.env.example`.
+  - Read by the app: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `CHAT_DIAGNOSTICS_ENABLED`, and write-only `RUNPOD_4BIT_CHAT_URL`, `RUNPOD_4BIT_CHAT_TOKEN`, `CHAT_PREVIEW_MODE`, `RUNPOD_IMAGE_API_KEY`, `RUNPOD_IMAGE_ENDPOINT_ID`. The chat URLs and tokens: see Pod migration. The two image settings point at the FLUX.1-dev endpoint `flux_dev_worker_v2`, owned by RunPodSLSProj; the key is a RunPod key restricted to that endpoint (ADR 0011). Meanings: `chat/.env.example`.
   - From the shared-password release, read by nothing in `chat/src`: write-only `CHAT_PASSWORD`, `SESSION_SECRET`, `RUNPOD_CHAT_URL`, `RUNPOD_CHAT_TOKEN`, `MODEL_NAME`.
 
 ### Change the Vercel Git connection
