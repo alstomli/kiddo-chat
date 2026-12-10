@@ -82,6 +82,6 @@ test("disposed or superseded status requests cannot overwrite limits or readines
   replies[1](Response.json({ mode: "live", ready: false })); await second;
   replies[0](Response.json({ mode: "live", ready: false, limits: { ...SETTINGS_MAX, contextTokens: 4096 }, diagnosticsAvailable: false })); await first;
   assert.equal(received.length, 1); assert.equal(received[0].ready, true);
-  assert.equal(received[0].limits?.contextTokens, 40960); assert.equal(received[0].diagnosticsAvailable, true);
+  assert.equal(received[0].limits?.contextTokens, 102400); assert.equal(received[0].diagnosticsAvailable, true);
   current.dispose();
 });

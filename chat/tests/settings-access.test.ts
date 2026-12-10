@@ -114,6 +114,18 @@ test("normal crafted requests replace every restricted field and fit defaults to
   });
 });
 
+test("accounts without advanced access receive the maximum defaults and send them", async () => {
+  assert.equal(settingsForAccess({ ...DEFAULT_SETTINGS, contextTokens: 2048 }, false).contextTokens, 102400);
+  assert.deepEqual(settingsForAccess({ ...DEFAULT_SETTINGS, outputTokens: 256 }, false), SETTINGS_MAX);
+  await gatewayFixture(async fixture => {
+    const response = await POST(fixture.request({ settings: { ...DEFAULT_SETTINGS, contextTokens: 2048, outputTokens: 256 } }));
+    assert.equal(response.status, 200); await response.text();
+    const sent = fixture.calls.at(-1)!.body!;
+    assert.deepEqual({ ...sent.settings, timeoutSeconds: SETTINGS_MAX.timeoutSeconds }, SETTINGS_MAX);
+    assert.equal(sent.settings.contextTokens, 102400); assert.equal(sent.max_tokens, 10240);
+  });
+});
+
 test("normal requests that still carry an adapter choice are refused before the gateway", async () => {
   await gatewayFixture(async fixture => {
     for (const useAdapter of [true, false, "false", null]) assert.equal((await POST(fixture.request({ useAdapter }))).status, 400);
