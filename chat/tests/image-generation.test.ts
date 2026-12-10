@@ -129,9 +129,20 @@ test("the submit route picks a seed and sends /run exactly the image prompt, siz
   });
 });
 
+test("Show again sends the saved seed, and the route draws with exactly that seed", async () => {
+  await withImageModel(() => Response.json({ id: "job-again", status: "IN_QUEUE" }), async calls => {
+    for (const seed of [0, 42, 2 ** 32 - 1]) {
+      const response = await submitImage(submitRequest({ ...square, seed }));
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { jobId: "job-again", seed });
+      assert.deepEqual(calls.at(-1)?.body, { input: { ...square, steps: 28, guidance: 3.5, seed } });
+    }
+  });
+});
+
 test("the submit route refuses bodies outside the image prompt contract without calling RunPod", async () => {
   await withImageModel(() => { throw new Error("RunPod must not be called"); }, async calls => {
-    for (const body of [{}, { ...square, seed: 1 }, { ...square, steps: 50 }, { ...square, prompt: " " }, { ...square, prompt: "x".repeat(2001) }, { ...square, width: 1000 }, { ...square, width: "1024" }, [square]])
+    for (const body of [{}, { ...square, seed: -1 }, { ...square, seed: 2 ** 32 }, { ...square, seed: 1.5 }, { ...square, seed: "1" }, { ...square, seed: null }, { ...square, steps: 50 }, { ...square, prompt: " " }, { ...square, prompt: "x".repeat(2001) }, { ...square, width: 1000 }, { ...square, width: "1024" }, [square]])
       assert.equal((await submitImage(submitRequest(body))).status, 400, JSON.stringify(body).slice(0, 80));
     assert.equal(calls.length, 0);
   });

@@ -1,6 +1,7 @@
 import { requestPrincipal } from "@/lib/auth";
 import { jsonError } from "@/lib/server";
-import { imageJobStatus, imageModelConfig, jobIdPattern } from "@/lib/image-model";
+import { jobIdPattern } from "@/lib/image-generation";
+import { imageJobStatus, imageModelConfig } from "@/lib/image-model";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 

@@ -2,6 +2,8 @@ import { hasOnlyKeys, isRecord } from "./narrowing";
 
 export const IMAGE_PROMPT_EVENT = "image-prompt";
 export const MAX_IMAGE_PROMPT_LENGTH = 2000;
+export const MAX_IMAGE_SEED = 2 ** 32 - 1;
+export const jobIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export const IMAGE_SIZES = [{ width: 1024, height: 1024 }, { width: 832, height: 1216 }, { width: 1216, height: 832 }] as const;
 export type ImagePrompt = { version: 1; prompt: string; width: number; height: number };
 const INVALID_IMAGE_PROMPT = "The picture request could not be read. Please ask again.";

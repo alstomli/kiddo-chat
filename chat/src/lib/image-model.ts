@@ -1,21 +1,20 @@
 import { randomInt } from "node:crypto";
-import { imagePromptText, imageSizeAllowed } from "./image-generation";
+import { MAX_IMAGE_SEED, imagePromptText, imageSizeAllowed, jobIdPattern } from "./image-generation";
+import { isImageSeed } from "./generated-image";
 import { hasOnlyKeys, isRecord } from "./narrowing";
 
 export const IMAGE_STEPS = 28;
 export const IMAGE_GUIDANCE = 3.5;
-export const MAX_SEED = 2 ** 32 - 1;
 export const MAX_PICTURE_BYTES = 3 * 1024 * 1024;
 const MAX_SUBMIT_RESPONSE_BYTES = 16 * 1024;
 const MAX_STATUS_RESPONSE_BYTES = Math.ceil(MAX_PICTURE_BYTES / 3) * 4 + 64 * 1024;
 const RUNPOD_CALL_TIMEOUT_MS = 60_000;
 const RUNPOD_API = "https://api.runpod.ai/v2/";
 const endpointPattern = /^[a-z0-9]{1,64}$/i;
-export const jobIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const PNG_END = [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
 
-export type ImageRequest = { prompt: string; width: number; height: number };
+export type ImageRequest = { prompt: string; width: number; height: number; seed?: number };
 export type ImageJobStatus = { status: "waiting" | "drawing" | "failed" } | { status: "done"; image: string };
 export class ImageModelError extends Error {}
 
@@ -26,11 +25,12 @@ export function imageModelConfig(env: Record<string, string | undefined> = proce
 export type ImageModelConfig = NonNullable<ReturnType<typeof imageModelConfig>>;
 
 export function parseImageRequest(value: unknown): ImageRequest {
-  if (!isRecord(value) || !hasOnlyKeys(value, ["prompt", "width", "height"])) throw new Error("Send an image prompt and a size.");
+  if (!isRecord(value) || !hasOnlyKeys(value, ["prompt", "width", "height", "seed"])) throw new Error("Send an image prompt and a size.");
   const prompt = imagePromptText(value.prompt);
   if (prompt === undefined) throw new Error("The image prompt must be 1 to 2,000 characters.");
   if (!imageSizeAllowed(value.width, value.height)) throw new Error("Choose a square, portrait or landscape size.");
-  return { prompt, width: Number(value.width), height: Number(value.height) };
+  if (value.seed !== undefined && !isImageSeed(value.seed)) throw new Error("A saved seed must be a whole number from 0 to 4,294,967,295.");
+  return { prompt, width: Number(value.width), height: Number(value.height), ...(value.seed === undefined ? {} : { seed: value.seed }) };
 }
 
 async function runpod(config: ImageModelConfig, path: string, limit: number, signal: AbortSignal, body?: unknown) {
@@ -63,8 +63,9 @@ function parseJson(text: string): unknown {
 }
 
 export async function submitImageJob(config: ImageModelConfig, request: ImageRequest, signal: AbortSignal) {
-  const seed = randomInt(0, MAX_SEED + 1);
-  const reply = await runpod(config, "/run", MAX_SUBMIT_RESPONSE_BYTES, signal, { input: { ...request, steps: IMAGE_STEPS, guidance: IMAGE_GUIDANCE, seed } });
+  const seed = request.seed ?? randomInt(0, MAX_IMAGE_SEED + 1);
+  const input = { prompt: request.prompt, width: request.width, height: request.height, steps: IMAGE_STEPS, guidance: IMAGE_GUIDANCE, seed };
+  const reply = await runpod(config, "/run", MAX_SUBMIT_RESPONSE_BYTES, signal, { input });
   if (!reply.ok || !isRecord(reply.value) || typeof reply.value.id !== "string" || !jobIdPattern.test(reply.value.id)) throw new ImageModelError("The image model did not accept the picture request.");
   return { jobId: reply.value.id, seed };
 }
