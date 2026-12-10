@@ -13,7 +13,7 @@ import { ImageCard } from "@/components/image-card";
 import { useImageJobs } from "@/lib/use-image-jobs";
 import { newPicture } from "@/lib/generated-image";
 import type { ImagePromptEvent } from "@/lib/image-generation";
-import { DEFAULT_SETTINGS, SETTINGS_MAX, SETTINGS_KEY, MODEL_SETTINGS_KEY, parseModelSettings, storedModelSettings, fitMessages, jsonBytes, type ChatSettings } from "@/lib/chat-settings";
+import { DEFAULT_SETTINGS, SETTINGS_MAX, fitMessages, jsonBytes, type ChatSettings } from "@/lib/chat-settings";
 import { settingsForAccess } from "@/lib/settings-access";
 import { consumeCompletion } from "@/lib/protocol";
 import { WEB_SEARCH_HEADER, WEB_SEARCH_UNAVAILABLE, parseWebMetadata, webSearchUsable, type WebStatus } from "@/lib/web-search";
@@ -27,6 +27,7 @@ import { browserAuth } from "@/lib/supabase/browser";
 import { accountStorageKey } from "@/lib/account-storage";
 import { MODEL } from "@/lib/models";
 import { removeGeneratedImagesFromBrowser } from "@/lib/image-cleanup";
+import { clearSavedAdvancedSettings, restoreTemperature, saveTemperature } from "@/lib/saved-settings";
 import { initialConnection, statusRequests as connectionStatusRequests, updateConnection } from "@/lib/model-status";
 const starters = [
   { icon: Feather, label: "Find the right words", text: "Help me write a thoughtful email to reconnect with an old colleague. Keep it warm and natural.", caption: "A first draft, a fresh perspective" },
@@ -40,8 +41,6 @@ const logo = <span className="qwen-symbol" aria-hidden="true">✳</span>;
 export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }: { userId: string; email: string; canUseAdvancedSettings: boolean }) {
   const [authenticated, setAuthenticated] = useState(true);
   const storageKey = accountStorageKey(STORAGE_KEY, userId);
-  const settingsKey = accountStorageKey(SETTINGS_KEY, userId);
-  const modelSettingsKey = accountStorageKey(MODEL_SETTINGS_KEY, userId);
   const [chats, setChats] = useState<Conversation[]>([]); const [loaded, setLoaded] = useState(false);
   const legacyIds = useRef(new Set<string>());
   const legacySnapshot = useRef<Conversation[] | null>(null);
@@ -109,10 +108,9 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
     try { const stored = parseConversations(localStorage.getItem(storageKey)); legacyIds.current = new Set(stored.map(chat => chat.id)); setChats(stored); setActiveId(stored[0]?.id ?? null); setDiagnosticRecords([]); setDiagnosticsEnabled(false); setHistoryNotice(localStorage.getItem(accountStorageKey(HISTORY_NOTICE_KEY, userId)) !== "dismissed"); }
     catch { setToast("Your browser couldn't load saved conversations."); }
     try {
-      const raw = localStorage.getItem(settingsKey);
-      setPreferences(canUseAdvancedSettings ? parseModelSettings(localStorage.getItem(modelSettingsKey)) : { ...DEFAULT_SETTINGS });
-      const temperature = JSON.parse(raw ?? "null")?.temperature;
-      if (typeof temperature === "number" && Number.isFinite(temperature) && temperature >= 0 && temperature <= 1.5) setTemperature(temperature);
+      clearSavedAdvancedSettings(userId);
+      const restored = restoreTemperature(userId);
+      if (restored !== undefined) setTemperature(restored);
     } catch { setToast("Your browser couldn't load saved settings."); }
     setLoaded(true);
   }, [authenticated]);
@@ -126,11 +124,10 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
   useEffect(() => {
     if (!loaded || !authenticated) return;
     try {
-      if (canUseAdvancedSettings) localStorage.setItem(modelSettingsKey, JSON.stringify(storedModelSettings(preferences)));
-      localStorage.setItem(settingsKey, JSON.stringify({ temperature }));
+      saveTemperature(userId, temperature);
     }
     catch { setToast("Your browser couldn't save settings. They will only apply in this tab."); }
-  }, [preferences, temperature, loaded, authenticated, canUseAdvancedSettings]);
+  }, [temperature, loaded, authenticated]);
   useEffect(() => {
     if (!authenticated || !loaded) return;
     setConnection(initialConnection());

@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ModelSettingsPanel } from "../src/components/model-settings-panel";
 import { initialConnection, statusRequests, updateConnection, type Connection } from "../src/lib/model-status";
-import { DEFAULT_SETTINGS, SETTINGS_MAX, parseModelSettings, storedModelSettings, type ChatSettings } from "../src/lib/chat-settings";
+import { DEFAULT_SETTINGS, SETTINGS_MAX, type ChatSettings } from "../src/lib/chat-settings";
 
 function renderPanel(connection = initialConnection(), preferences: ChatSettings = { ...DEFAULT_SETTINGS }, options: Partial<Parameters<typeof ModelSettingsPanel>[0]> = {}) {
   return renderToStaticMarkup(createElement(ModelSettingsPanel, {
@@ -31,15 +31,6 @@ test("administrators see one set of advanced settings for the 4-bit model, with 
   assert.equal(new Set(ids).size, ids.length);
   for (const match of html.matchAll(/\bfor="([^"]+)"/g)) assert.ok(ids.includes(match[1]), `Unassociated label: ${match[1]}`);
   for (const match of html.matchAll(/aria-describedby="([^"]+)"/g)) assert.ok(ids.includes(match[1]), `Missing help: ${match[1]}`);
-});
-
-test("stored per-model settings keep their 4bit entry and ignore a bf16 entry", () => {
-  const stored = JSON.stringify({ bf16: { ...DEFAULT_SETTINGS, outputTokens: 256 }, "4bit": { ...DEFAULT_SETTINGS, outputTokens: 128 }, other: {} });
-  assert.deepEqual(parseModelSettings(stored), { ...DEFAULT_SETTINGS, outputTokens: 128 });
-  assert.deepEqual(parseModelSettings(JSON.stringify({ bf16: { ...DEFAULT_SETTINGS, outputTokens: 256 } })), DEFAULT_SETTINGS);
-  assert.deepEqual(parseModelSettings(null), DEFAULT_SETTINGS); assert.deepEqual(parseModelSettings("bad JSON"), DEFAULT_SETTINGS);
-  assert.deepEqual(JSON.parse(JSON.stringify(storedModelSettings({ ...DEFAULT_SETTINGS, outputTokens: 512 }))), { "4bit": { ...DEFAULT_SETTINGS, outputTokens: 512 } },
-    "settings are still stored under the 4bit entry, so the storage format does not change");
 });
 
 test("an unconfigured gateway disables settings without inventing verified limits", () => {

@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { requestAuthenticated, requestPrincipal } from "../src/lib/auth";
 import { canUseAdvancedSettings, inputForAccess, settingsForAccess } from "../src/lib/settings-access";
 import { DEFAULT_SETTINGS, SETTINGS_MAX, fitSettings, type ChatSettings } from "../src/lib/chat-settings";
-import { parseModelSettings } from "../src/lib/chat-settings";
 import { validateInput } from "../src/lib/protocol";
 import { DIAGNOSTICS_HEADER } from "../src/lib/diagnostics";
 import { POST } from "../src/app/api/chat/route";
@@ -67,8 +66,8 @@ test("only the two verified account IDs grant advanced access; metadata, headers
   });
 });
 
-test("restored preferences cannot override normal account defaults", () => {
-  const preferences = parseModelSettings(JSON.stringify({ "4bit": { ...DEFAULT_SETTINGS, outputTokens: 256, reuseCachedPrefixes: false } }));
+test("preferences cannot override normal account defaults", () => {
+  const preferences = { ...DEFAULT_SETTINGS, outputTokens: 256, reuseCachedPrefixes: false };
   assert.deepEqual(settingsForAccess(preferences, false, smallLimits), fitSettings(DEFAULT_SETTINGS, smallLimits));
   assert.equal(settingsForAccess(preferences, false).reuseCachedPrefixes, true);
   assert.equal(settingsForAccess(preferences, true).outputTokens, 256);
