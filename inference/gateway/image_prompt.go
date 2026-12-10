@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 )
 
@@ -10,6 +11,9 @@ const imagePromptModel = "qwen-4bit"
 const imagePromptVersion = 1
 const maxImagePromptLength = 2000
 const maxImageToolArguments = 8192
+
+// imageToolResult is what the model is told after it calls generate_image.
+const imageToolResult = `{"status":"drawing"}`
 const imageToolFailedStream = "data: {\"error\":{\"message\":\"The picture request could not be read. Please ask again.\"}}\n\ndata: [DONE]\n\n"
 
 const imageInstructions = `
@@ -177,4 +181,55 @@ func (c *imageToolCall) finish() ([]byte, error) {
 
 func frameOf(data []byte) []byte {
 	return append(append([]byte("data: "), data...), '\n', '\n')
+}
+
+// parseHistoryPicture reads the picture the browser saved on an earlier
+// assistant reply: its image prompt and size. It accepts exactly what a fresh
+// generate_image call could have produced.
+func parseHistoryPicture(value any) (imagePrompt, error) {
+	bad := errors.New("invalid history picture")
+	m, ok := value.(map[string]any)
+	if !ok || len(m) != 3 {
+		return imagePrompt{}, bad
+	}
+	prompt, ok := m["prompt"].(string)
+	width, widthOK := asInt(m["width"])
+	height, heightOK := asInt(m["height"])
+	if !ok || !widthOK || !heightOK || prompt != strings.TrimSpace(prompt) || blank(prompt) || utf16Len(prompt) > maxImagePromptLength {
+		return imagePrompt{}, bad
+	}
+	if imageShape(width, height) == "" {
+		return imagePrompt{}, bad
+	}
+	return imagePrompt{prompt, width, height}, nil
+}
+
+func imageShape(width, height int) string {
+	for shape, size := range imageShapes {
+		if size == [2]int{width, height} {
+			return shape
+		}
+	}
+	return ""
+}
+
+// modelMessages is the conversation as the model should see it. An earlier
+// reply that drew a picture becomes what really happened: the reply text with
+// its generate_image call, then the call's result. Without the tool on offer
+// the reply stays plain text. Each call and its result come from one history
+// message, so trimming whole user/assistant pairs never separates them.
+func modelMessages(messages []Message, withTool bool) []Message {
+	result := make([]Message, 0, len(messages))
+	for i, m := range messages {
+		if m.picture == nil || !withTool {
+			result = append(result, Message{Role: m.Role, Content: m.Content})
+			continue
+		}
+		id := "call_picture_" + strconv.Itoa(i)
+		arguments, _ := json.Marshal(map[string]string{"prompt": m.picture.Prompt, "shape": imageShape(m.picture.Width, m.picture.Height)})
+		result = append(result,
+			Message{Role: m.Role, Content: m.Content, ToolCalls: []any{map[string]any{"id": id, "type": "function", "function": map[string]string{"name": "generate_image", "arguments": string(arguments)}}}},
+			Message{Role: "tool", Content: imageToolResult, ToolCallID: id})
+	}
+	return result
 }

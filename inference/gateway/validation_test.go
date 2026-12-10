@@ -32,7 +32,7 @@ func TestValidationIntegerTypesAndUnicode(t *testing.T) {
 	}
 }
 func TestHistoryAndDocumentationEncoding(t *testing.T) {
-	messages := []Message{{"user", "<a>\u2028😀\n"}, {"assistant", "ok"}, {"user", "next"}}
+	messages := []Message{{Role: "user", Content: "<a>\u2028😀\n"}, {Role: "assistant", Content: "ok"}, {Role: "user", Content: "next"}}
 	expected := `[{"role":"user","content":"<a>` + "\u2028😀" + `\n"},{"role":"assistant","content":"ok"},{"role":"user","content":"next"}]`
 	if historyBytes(messages) != len(expected) {
 		t.Fatalf("history bytes %d != %d", historyBytes(messages), len(expected))

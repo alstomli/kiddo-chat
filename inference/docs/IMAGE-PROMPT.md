@@ -133,6 +133,29 @@ With web search it ends like any failed web run, with
 `event: web-complete` `{"outcome":"failed","reason":"invalid_image_tool_call",…}` followed
 by the interrupted-response error and `data: [DONE]`.
 
+## Earlier pictures in the history (version 1)
+
+`/health` reports `imageHistoryVersion: 1`. An assistant message in a chat request may
+then carry the picture it drew:
+
+```json
+{"role": "assistant", "content": "I'm drawing a manga poster.",
+ "picture": {"prompt": "A vibrant manga poster…", "width": 832, "height": 1216}}
+```
+
+`picture` has exactly these three fields, with the same rules as a `generate_image` call:
+a trimmed prompt of 1 to 2,000 UTF-16 code units and a size from the shape table. Any
+other `picture`, or one on a user message, makes the request invalid (400).
+
+When `generate_image` is on offer, the gateway shows the model that turn as it happened:
+the reply text with one `generate_image` call (the saved prompt and its shape), then the
+call's tool result `{"status":"drawing"}`. Without the tool on offer the turn stays plain
+text. The model then sees that every earlier "I'm drawing…" came with a call; without
+this it sometimes wrote the sentence on a follow-up and stopped without calling the tool
+(issue #139). Trimming removes whole user and assistant pairs, so a call is never kept
+without its result. The Chat app's server sends `picture` only to a gateway that reports
+`imageHistoryVersion: 1`.
+
 ## Diagnostics
 
 Image prompts stay out of diagnostics (ADR 0007). Request traces keep tool-call

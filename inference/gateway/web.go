@@ -416,8 +416,8 @@ func (s *chatState) webChat(ctx context.Context, model, mode string, messages []
 	// evidence or tool-call/result pairs silently to make later calls fit.
 	trimmed := 0
 	for {
-		run.conversation = []any{Message{"system", requestSystem + webPlannerInstruction}}
-		for _, m := range messages {
+		run.conversation = []any{Message{Role: "system", Content: requestSystem + webPlannerInstruction}}
+		for _, m := range modelMessages(messages, imageOffered) {
 			run.conversation = append(run.conversation, m)
 		}
 		if err := run.fit(true); err == nil {
@@ -562,7 +562,7 @@ func (s *chatState) webChat(ctx context.Context, model, mode string, messages []
 	if run.image != nil {
 		finalDirective = "\n\nTool use is finished. The picture is being drawn from your image prompt. Reply now with one short sentence telling the person what you are drawing. Do not repeat the image prompt or mention tools."
 	}
-	run.conversation[0] = Message{"system", requestSystem + finalDirective}
+	run.conversation[0] = Message{Role: "system", Content: requestSystem + finalDirective}
 	if err := run.fit(false); err != nil {
 		run.fail("context_limit")
 		return

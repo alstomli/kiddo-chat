@@ -200,6 +200,8 @@ func (g *Gateway) health(w http.ResponseWriter, r *http.Request) {
 		diagnosticsVersion = 1
 	}
 	result := map[string]any{"ready": true, "model": g.cfg.Model, "settingsVersion": 1, "docsModeVersion": 1, "accountQuotaVersion": 1, "accountQuotasEnforced": g.cfg.RequireUserID, "diagnosticsVersion": diagnosticsVersion, "admission": g.admission.snapshot(), "limits": limits}
+	// Assistant messages may carry the picture they drew (see parseHistoryPicture).
+	result["imageHistoryVersion"] = 1
 	result["webSearchVersion"] = 1
 	result["webSearchAvailable"] = g.webReason(g.cfg.Model) == "ready"
 	webModels := []any{map[string]any{"model": g.cfg.Model, "available": g.webReason(g.cfg.Model) == "ready", "reason": g.webReason(g.cfg.Model)}}
@@ -423,7 +425,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 	trimmed := 0
 	var conversation []Message
 	for {
-		conversation = append([]Message{{"system", system}}, messages...)
+		conversation = append([]Message{{Role: "system", Content: system}}, modelMessages(messages, tools != nil)...)
 		fit := map[string]any{"model": selectedModel, "messages": conversation, "add_generation_prompt": true, "chat_template_kwargs": map[string]bool{"enable_thinking": false}}
 		if tools != nil {
 			fit["tools"] = tools

@@ -56,7 +56,8 @@ export async function gatewayCapabilities(config: ReturnType<typeof connectionCo
   if (process.env.VERCEL === "1") limits.timeoutSeconds = Math.min(limits.timeoutSeconds, HOSTED_CHAT_TIMEOUT_MS / 1000);
   return { limits, diagnosticsVersion: body.diagnosticsVersion === 1 ? 1 : 0,
     webSearchModel: body.webSearchVersion === 1 ? parseWebSearchModel(body.webSearch?.models) : undefined,
-    imageInput: body.imageInputVersion === 1 ? parseImageInputLimits(body.imageInput) : undefined };
+    imageInput: body.imageInputVersion === 1 ? parseImageInputLimits(body.imageInput) : undefined,
+    imageHistory: body.imageHistoryVersion === 1 };
 }
 export async function gatewayLimits(config: ReturnType<typeof connectionConfig>) {
   return (await gatewayCapabilities(config)).limits;
