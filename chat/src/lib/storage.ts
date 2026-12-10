@@ -2,7 +2,8 @@ import { isModelId, type ModelId } from "./models";
 import { parseSourceMetadata, type SourceMetadata } from "./history-metadata";
 import { isRecord } from "./narrowing";
 import { parseWebMetadata, type WebSearchMetadata } from "./web-search";
-export type Message = { id: string; role: "user" | "assistant"; content: string; state?: "complete" | "stopped" | "error"; note?: string; model?: ModelId; imageName?: string; docsMode?: true; docsSources?: SourceMetadata[]; searchRequested?: true; webSearch?: WebSearchMetadata };
+import type { PictureRequest } from "./image-jobs";
+export type Message = { id: string; role: "user" | "assistant"; content: string; state?: "complete" | "stopped" | "error"; note?: string; model?: ModelId; imageName?: string; docsMode?: true; docsSources?: SourceMetadata[]; searchRequested?: true; webSearch?: WebSearchMetadata; picture?: PictureRequest };
 export type Conversation = { id: string; title: string; updatedAt: number; messages: Message[]; model: ModelId };
 export const STORAGE_KEY = "qwen-chat.conversations.v1";
 
@@ -38,7 +39,7 @@ export function parseConversations(raw: string | null): Conversation[] {
       const chat = withoutRetiredUseAdapter<Conversation & { useAdapter?: unknown }>(c);
       return { ...chat,
         messages: dropGeneratedImages(c.messages).map((message: Message & { useAdapter?: unknown }) => {
-          const m = withoutRetiredUseAdapter(message);
+          const { picture: _notSavedYet, ...m } = withoutRetiredUseAdapter(message);
           return m.role === "assistant" ? { ...m, docsSources: parseSourceMetadata(m.docsSources), webSearch: parseWebMetadata(m.webSearch) } :
             { ...m, webSearch: undefined, searchRequested: m.searchRequested === true ? true : undefined, docsMode: m.docsMode === true ? true : undefined, imageName: typeof m.imageName === "string" ? m.imageName.slice(0, 160) : undefined };
         }) };

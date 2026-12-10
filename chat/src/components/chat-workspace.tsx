@@ -9,6 +9,9 @@ import { DIAGNOSTICS_HEADER, parseDiagnosticHeader, retainDiagnostics, type Brow
 import { AnswerPaint } from "@/components/answer-paint";
 import { ModelSettingsPanel } from "@/components/model-settings-panel";
 import { citationPlugin, WebSources } from "@/components/web-sources";
+import { ImageCard } from "@/components/image-card";
+import { useImageJobs } from "@/lib/use-image-jobs";
+import type { ImagePrompt } from "@/lib/image-generation";
 import { DEFAULT_SETTINGS, SETTINGS_MAX, SETTINGS_KEY, MODEL_SETTINGS_KEY, parseModelSettings, storedModelSettings, fitMessages, jsonBytes, type ChatSettings } from "@/lib/chat-settings";
 import { settingsForAccess } from "@/lib/settings-access";
 import { consumeCompletion } from "@/lib/protocol";
@@ -81,6 +84,11 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
       ? { ...record, browserTimings: { ...record.browserTimings, firstRenderMs: observed - record.browserStartedAt } } : record));
   }, []);
   const controllers = useRef(new Map<string, AbortController>());
+  const recordPictureSeed = useCallback((messageId: string, seed: number) => {
+    setChats(prev => prev.map(chat => chat.messages.some(m => m.id === messageId && m.picture)
+      ? { ...chat, messages: chat.messages.map(m => m.id === messageId && m.picture ? { ...m, picture: { ...m.picture, seed } } : m) } : chat));
+  }, []);
+  const imageJobs = useImageJobs(recordPictureSeed);
   const cloud = useCloudHistory(userId, authenticated, loaded, legacyIds, chats, setChats, setToast, controllers);
   const textarea = useRef<HTMLTextAreaElement>(null); const searchInput = useRef<HTMLInputElement>(null); const bottom = useRef<HTMLDivElement>(null); const scroller = useRef<HTMLDivElement>(null); const follow = useRef(true); const dialog = useRef<HTMLDivElement>(null);
   const active = chats.find(c => c.id === activeId); const messages = active?.messages ?? [];
@@ -259,6 +267,7 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
     let webFailure: string | undefined;
     let responseStarted = false;
     let contentReceived = false;
+    let imagePrompt: ImagePrompt | undefined;
     try {
       const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", ...(captureDiagnostic ? { [DIAGNOSTICS_HEADER]: "1" } : {}) }, body: JSON.stringify({ messages: input, max_tokens: effectiveSettings.outputTokens, temperature, settings: effectiveSettings, image: image?.dataUrl }), signal: abort.signal });
       const gateway = captureDiagnostic ? parseDiagnosticHeader(response.headers.get(DIAGNOSTICS_HEADER)) : null;
@@ -299,10 +308,15 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
           webFailure = event.reason ? `Web search could not finish (${event.reason.replaceAll("_", " ")}). Please retry.` : "Web search could not finish. Please retry.";
           throw new Error(webFailure);
         }
-      } : undefined, captureDiagnostic && gateway ? {requestId:gateway.requestId,onUpdate:update => updateTrace(responseId,gateway.requestId,update)} : undefined);
+      } : undefined, captureDiagnostic && gateway ? {requestId:gateway.requestId,onUpdate:update => updateTrace(responseId,gateway.requestId,update)} : undefined,
+      prompt => { imagePrompt = prompt; });
       if (captureDiagnostic) patchBrowserTiming(responseId, { completionMs: performance.now() - submitted });
       if (captureDiagnostic) patchDiagnostic(responseId, { status: "completed" });
-      updateMessage(id, responseId, { state: "complete" });
+      if (imagePrompt) {
+        const picture = { prompt: imagePrompt.prompt, width: imagePrompt.width, height: imagePrompt.height };
+        updateMessage(id, responseId, { state: "complete", picture });
+        imageJobs.start(responseId, picture);
+      } else updateMessage(id, responseId, { state: "complete" });
     } catch (error) {
       if (webEnabled) updateMessage(id, responseId, m => ({ webSearch: m.webSearch
         ? { ...m.webSearch, outcome: abort.signal.aborted ? "stopped" : "failed" } : undefined }));
@@ -433,6 +447,7 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
                 : busy && index === messages.length - 1 ? <div className="thinking" aria-label="Qwen is thinking"><span/><span/><span/></div> : null}
               {canUseAdvancedSettings && diagnosticsById.has(message.id) && <RequestDiagnostics record={diagnosticsById.get(message.id)!}/>}
               {message.role === "assistant" && message.webSearch && <WebSources message={message}/>}
+              {message.role === "assistant" && message.picture && <ImageCard picture={message.picture} job={imageJobs.jobs.get(message.id)} onRetry={() => imageJobs.retry(message.id)}/>}
               {message.note && <div className={`message-note ${message.state === "error" ? "error" : ""}`} role={message.state === "error" ? "alert" : undefined}>{message.note}</div>}
               {message.role === "assistant" && !busy && <div className="message-actions">
                 {message.content && <CopyButton text={message.content}/>}
