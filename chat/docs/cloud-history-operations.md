@@ -4,7 +4,7 @@ This runbook describes the current source requirements; it does not establish wh
 
 ## Migration order
 
-Apply missing reviewed migrations in filename order, checking the target's migration records and actual schema first. Fresh installations need all ten; existing installations need only their unapplied suffix. Do not replay fresh-install SQL or assume an earlier release's hosted state.
+Apply missing reviewed migrations in filename order, checking the target's migration records and actual schema first. Fresh installations need all eleven; existing installations need only their unapplied suffix. Do not replay fresh-install SQL or assume an earlier release's hosted state.
 
 | Order | Migration | Purpose |
 | --- | --- | --- |
@@ -18,6 +18,7 @@ Apply missing reviewed migrations in filename order, checking the target's migra
 | 8 | `202611110004_versioned_image_history_writes.sql` | `save_chat_v2`; protects edits from older writers |
 | 9 | `202611190001_4bit_history.sql` | 4-bit and BF16 history writes |
 | 10 | `202612010001_4bit_only_history.sql` | 4-bit-only history writes; deletes bf16 and untagged rows. Run by hand after the 4-bit-only Chat app is live; see [4-bit-only history](#4-bit-only-history) |
+| 11 | `202612100001_picture_history.sql` | Version-3 picture metadata, `get_chat_history_v3` and `save_chat_v3`; older readers and writers refuse chats that hold pictures. Run by hand **before** the picture-history Chat app ships; see [Picture history](#picture-history) |
 
 Migration files live in [supabase/migrations](../supabase/migrations). The current client requires the versioned read/write RPCs before activation. Keep the legacy guards: older open tabs must receive reload/conflict responses rather than strip edit intent. New client and legacy operations share session, ownership, revision and quota protections.
 
@@ -301,8 +302,9 @@ Before enabling production traffic, use two real Google accounts and verify:
   read history. Live revoked sessions are denied. Migration 001 profile behavior
   and Google sign-in/callback/session refresh still work.
 - New chats follow the account across two devices; older local chats remain local.
-  Long histories paginate; complete export contains unloaded messages. Images
-  remain absent from cloud payloads.
+  Long histories paginate; complete export contains unloaded messages. Picture
+  bytes remain absent from cloud payloads; only the image prompt, size, seed and
+  job ID of a picture are saved.
 - Two genuine PostgreSQL sessions race the 100th signup; only one succeeds and
   rollback leaves no leaked slot. Existing accounts sign in when full. Check
   `(select accounts from public.registration_slots where singleton)` equals
@@ -399,3 +401,45 @@ operation ID after it comes back as a conflict, because the stored row keeps
 earlier app version as well. The chat then says it changed on another device; the
 cloud row already holds that save, and the browser copy can be exported with
 **Export JSON**.
+
+## Picture history
+
+`202612100001_picture_history.sql` lets cloud history keep pictures as version 3
+of the `generatedImage` metadata on an assistant message: the image prompt, the
+size, and the seed and job ID once the image model has accepted the job
+([ADR 0011](../../docs/adr/0011-draw-images-from-chat-model-written-prompts.md)).
+Picture bytes are never saved.
+
+- The cleaner keeps exactly `version`, `prompt`, `width`, `height`, `seed` and
+  `jobId`, and keeps the reply's text. It rejects a blank or untrimmed prompt, a
+  prompt over 2,000 characters, a size other than 1024 × 1024, 832 × 1216 or
+  1216 × 832, a seed outside 0 to 4,294,967,295 and a malformed job ID. Versions 1
+  and 2 keep their existing handling; the Chat app still drops those messages.
+- `get_chat_history_v3` and `save_chat_v3` are the read and save of the
+  `_v2` functions under new names; the Chat app uses them. `get_chat_history_v2`
+  now refuses a chat that holds a picture with "Reload Kiddo Chat to open
+  pictures", and `save_chat_v2` answers such a chat with a conflict. A tab still
+  running the previous Chat app drops messages it cannot read, so without these
+  guards it would erase pictures on its next save. The unversioned functions go
+  through the `_v2` ones and are refused the same way.
+- It first checks that `clean_web_search_metadata`, both `_v2` functions and the
+  4-bit-only cleaner from `202612010001_4bit_only_history.sql` exist, and refuses to
+  run otherwise. Reapplying it changes nothing.
+
+**Merging does not apply it.** The owner runs it by hand on the live database
+**before** the Chat app that saves pictures goes live, because that app calls
+`get_chat_history_v3` and `save_chat_v3`, which do not exist until then:
+
+1. Back up the live database (see step 4 of the [preflight](#preflight-before-any-hosted-changes)).
+2. Run the migration in the SQL editor.
+3. Ship the Chat app.
+
+The previous Chat app keeps working in between: no chat holds a picture until the
+new app saves one.
+
+**Show again.** After a reload no picture is in memory, so the card shows the
+image prompt and a **Show again** button. A click submits one new job with the
+saved prompt, size and seed, and draws the same picture. If the tab closed before
+the image model accepted the first job, the message has no seed: Show again then
+lets the Next.js server choose one, so the picture may differ from the one first
+asked for, and that seed is saved for the next Show again.
