@@ -446,6 +446,7 @@ export default function ChatWorkspace({ userId, email, canUseAdvancedSettings }:
               {message.role === "user" && message.imageName && <MessageAttachment name={message.imageName} attachment={sentImages.current.get(message.id)?.attachment}/>}
               {message.content ? message.role === "user" ? <p className="user-content">{message.content}</p> : <AnswerPaint messageId={message.id} onPaint={diagnosticsById.get(message.id)?.browserTimings?.firstRenderMs === null ? markFirstRender : undefined}><MessageMarkdown message={message}/></AnswerPaint>
                 : busy && index === messages.length - 1 ? <div className="thinking" aria-label="Qwen is thinking"><span/><span/><span/></div> : null}
+              {message.role === "assistant" && message.content && busy && index === messages.length - 1 && <div className="thinking" role="status" aria-label="Qwen is still working"><span/><span/><span/></div>}
               {canUseAdvancedSettings && diagnosticsById.has(message.id) && <RequestDiagnostics record={diagnosticsById.get(message.id)!}/>}
               {message.role === "assistant" && message.webSearch && <WebSources message={message}/>}
               {message.role === "assistant" && message.generatedImage && <ImageCard picture={message.generatedImage} job={imageJobs.jobs.get(message.id)} onRetry={() => imageJobs.retry(message.id)} onShowAgain={() => { if (message.generatedImage) imageJobs.start(message.id, message.generatedImage); }}/>}
