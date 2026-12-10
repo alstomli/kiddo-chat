@@ -1,6 +1,6 @@
 # Kiddo Chat
 
-A personal chat product with self-hosted Qwen3.8-27B serving on RunPod, kept as a learning project. People use the Chat app, which talks to Inference, and Monitoring watches the serving side. One codebase serves the model in more than one precision so cost and quality can be traded against each other.
+A personal chat product with self-hosted Qwen3.8-27B serving on RunPod, kept as a learning project. People use the Chat app, which talks to Inference, and Monitoring watches the serving side.
 
 ## Language
 
@@ -19,29 +19,21 @@ Model serving on the Pods, including the gateway that fronts them.
 _Avoid_: server, backend
 
 **Monitoring**:
-Prometheus and Grafana together, watching the Pods.
+Prometheus and Grafana together, watching the Pod.
 
 
 ### Models
 
 **Profile**:
-A named serving configuration of the model: `bf16` or `4bit`. Each profile has its own Pod, aliases and limits.
+The named serving configuration of the model: `4bit`, the only one. It has its own Pod, alias and limits.
 _Avoid_: backend, variant, mode, engine
-
-**BF16 base**:
-The unquantized Qwen3.8-27B weights served by the `bf16` profile.
-_Avoid_: full model, original model, 16-bit model
 
 **4-bit base**:
 The INT4-quantized Qwen3.8-27B weights served by the `4bit` profile.
 _Avoid_: quantized model, AWQ model, small model, 4-bit model
 
-**Adapter**:
-The LoRA weights layered on top of the BF16 base, and nothing else. Only the `bf16` profile has an adapter.
-_Avoid_: fine-tuned model, LoRA model, tuned base
-
 **Alias**:
-The model name a client asks for, mapping to one profile's base or base-plus-adapter.
+The model name a client asks for, mapping to the 4-bit base.
 _Avoid_: model ID, model name, served name
 
 ### Images

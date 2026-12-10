@@ -21,16 +21,14 @@ unchanged. This migration makes no GPU throughput or latency improvement claim.
 
 Existing environment variables and the token file remain the interface:
 `CHAT_HOST`, `CHAT_PORT`, `CHAT_TOKEN_FILE`, `SERVED_MODEL_NAME`, `VLLM_PORT`,
-`VLLM_API_KEY`, `MAX_MODEL_LEN`, `MAX_NUM_SEQS`, `MODEL_PROFILE`,
-`CHAT_DIAGNOSTICS_ENABLED`, `CHAT_IMAGE_INPUT_ENABLED`, `LORA_ADAPTER_PATH`,
-`VLLM_BASE_MODEL_NAME`, `CHAT_REQUIRE_USER_ID`, `CHAT_USER_MAX_CONCURRENT`,
+`VLLM_API_KEY`, `MAX_MODEL_LEN`, `MAX_NUM_SEQS`,
+`CHAT_DIAGNOSTICS_ENABLED`, `CHAT_IMAGE_INPUT_ENABLED`, `CHAT_REQUIRE_USER_ID`, `CHAT_USER_MAX_CONCURRENT`,
 `CHAT_USER_MAX_WAITING`, and `CHAT_USER_RATE_LIMIT_PER_MINUTE`.
 
-`MODEL_PROFILE` is `bf16` (default) or `4bit`; both gateway implementations reject
-other profiles. `SERVED_MODEL_NAME` defaults to the profile's alias, `qwen-bf16` or
-`qwen-4bit`. BF16 base and adapter aliases remain configurable; the `4bit` profile has
-no adapter, refuses `LORA_ADAPTER_PATH` and `VLLM_BASE_MODEL_NAME`, and answers
-`useAdapter` requests with 400.
+The gateway serves one model. `SERVED_MODEL_NAME` defaults to `qwen-4bit`. It does not
+read `MODEL_PROFILE`, `LORA_ADAPTER_PATH` or `VLLM_BASE_MODEL_NAME`, so those settings,
+if still present on a Pod, change nothing. A request body that carries `useAdapter` is
+answered with 400.
 
 The bearer secret is read at process startup. Next.js authenticates the user
 through Supabase and sends `X-Chat-User-Id`; the gateway accepts that identity
@@ -97,7 +95,7 @@ docker run --rm --entrypoint python3 --tmpfs /workspace \
 Creating or merging a PR does not publish an image or restart a Pod. Follow the
 existing manual release and deployment workflows, using a new immutable image
 version. Before production rollout, verify authenticated readiness, streamed
-text, BF16 image input and adapter modes, quota rejection, stop/disconnect
+text, image input, quota rejection, stop/disconnect
 cleanup, and actual GPU capacity recovery on a controlled deployment.
 
 `CHAT_GATEWAY_IMPLEMENTATION` may be unset or `go`; any other value, including the
@@ -115,17 +113,16 @@ not finish generating outstanding replies during shutdown.
 
 ## Bounded capacity overrides
 
-`MAX_NUM_SEQS` must be an integer from 2 through 8 for every profile. Without explicit chat overrides the gateway uses `MAX_NUM_SEQS` active requests, three times the active limit waiting, and twenty accepted requests per rolling minute; the default engine setting of 2 therefore keeps 2/6/20. `CHAT_MAX_CONCURRENT` accepts 1–8 and cannot exceed the engine setting; `CHAT_MAX_WAITING` accepts 0–24, and `CHAT_RATE_LIMIT_PER_MINUTE` accepts 1–80. Empty, signed, whitespace-padded, noninteger and out-of-range settings fail startup. The supported Python implementation uses the same parsing and bounds.
+`MAX_NUM_SEQS` must be an integer from 2 through 8. Without explicit chat overrides the gateway uses `MAX_NUM_SEQS` active requests, three times the active limit waiting, and twenty accepted requests per rolling minute; the default engine setting of 2 therefore keeps 2/6/20. `CHAT_MAX_CONCURRENT` accepts 1–8 and cannot exceed the engine setting; `CHAT_MAX_WAITING` accepts 0–24, and `CHAT_RATE_LIMIT_PER_MINUTE` accepts 1–80. Empty, signed, whitespace-padded, noninteger and out-of-range settings fail startup. The Python gateway that once shared these bounds was removed; the launcher refuses chat-enabled startup unless `CHAT_GATEWAY_IMPLEMENTATION` is unset or `go`.
 
-Per-account defaults remain 1 active, 1 waiting and 6 accepted/minute, shared by base/adapter requests. Existing per-account overrides remain bounded by the configured globals. The batch-eight production profile explicitly retains those account values. Health exposes effective admission limits; [rollout guidance](BATCH-EIGHT-ROLLOUT.md) distinguishes source defaults from approved deployment overrides.
+Per-account defaults remain 1 active, 1 waiting and 6 accepted/minute. Existing per-account overrides remain bounded by the configured globals. Health exposes effective admission limits; the live Pod's overrides are recorded in its [runtime snapshot](../deployments/qwen-4bit/CURRENT.md).
 
 
 ## Opt-in model request traces
 
-`CHAT_DIAGNOSTICS_ENABLED=true` and an authenticated request with `X-Chat-Diagnostics: 1` enable version 1 `chat-trace` SSE chunks and a terminal `chat-trace-end`. The existing small summary header and timing events remain. Requests snapshot exact fitted payloads before send; phases are Chat, Planning 1–4 and Final answer. Records include allowed request fields, effective adapter/settings, model response text/tool calls, usage/finish reasons, actual tool arguments/results and bounded failure reasons. Binary image data is replaced by a placeholder while associated text remains exact. Credentials, cache salts and hidden reasoning fields are never captured. Diagnostics off creates no prompt snapshot.
+`CHAT_DIAGNOSTICS_ENABLED=true` and an authenticated request with `X-Chat-Diagnostics: 1` enable version 1 `chat-trace` SSE chunks and a terminal `chat-trace-end`. The existing small summary header and timing events remain. Requests snapshot exact fitted payloads before send; phases are Chat, Planning 1–4 and Final answer. Records include allowed request fields, effective settings, model response text/tool calls, usage/finish reasons, actual tool arguments/results and bounded failure reasons. Binary image data is replaced by a placeholder while associated text remains exact. Credentials, cache salts and hidden reasoning fields are never captured. Diagnostics off creates no prompt snapshot.
 
 Each chunk has requestId, consecutive sequence, record number, data and last. Reassembled JSON contains phase, kind and payload. Data chunks are at most 4096 UTF-8 bytes and split only at Unicode boundaries; the encoded envelope stays below 32 KiB. Each request has a 32 MiB raw record budget (five 640 KB requests, conservative sixfold JSON escaping, response/evidence overhead). A limit produces explicit incomplete/trace_limit status instead of truncating a record. Failed downstream writes stop subsequent trace writes. Failed ordinary model HTTP requests preserve their HTTP failure status and return an optional bounded JSON trace carrier. Cancellation/disconnect may prevent terminal metadata delivery, so clients must label received partial traces incomplete.
 
 The native planner uses `min(2048, remaining - reserve)` per call, preserving aggregate completion accounting and `reserve=min(maximum/2,2048)` for final synthesis. Strict incomplete-tool rejection, call/context limits, quotas and deadlines remain enforced. Diagnostic final streams request and accept usage-only frames.
 
-Validation uses synthetic exact-payload comparisons after ordinary history fitting and native tool/final rewrites, Unicode chunking, diagnostics-off, failure statuses, a 2048/2048/1536 planner sequence plus 2048 final reserve, and rejected length-limited planner calls. One focused private real-model sample completed the original product question and contextual follow-up, with every captured request equal to the actual model wire payload. The follow-up used 335 planner tokens; this single stochastic sample is not proof of deterministic repair of an earlier 512-token failure. Private gateway/proxy/kernel/upload were cleaned up and public capabilities were unchanged. No production deployment was performed.

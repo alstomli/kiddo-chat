@@ -39,10 +39,14 @@ limits and configure Supabase authentication rate limits before launch.
    email-verification checks enabled. These settings are required: app UI removal
    alone does not disable direct provider/password authentication. No SMTP or
    custom domain is needed for this Google-only flow.
-5. In Supabase URL configuration, set Site URL to
-   `https://qwen38-chat-zh.vercel.app`. Allow exactly
-   `https://qwen38-chat-zh.vercel.app/auth/callback` and the equivalent exact
-   callback for each controlled staging/branch preview origin you test. For local
+5. In Supabase URL configuration, set Site URL to the production origin
+   `https://kiddo-chat-zh.vercel.app` (see [hosting](../../docs/hosting.md)). Allow exactly
+   `https://kiddo-chat-zh.vercel.app/auth/callback` and the equivalent exact
+   callback for each controlled staging/branch preview origin you test. Keep
+   `https://qwen38-chat-zh.vercel.app/auth/callback` allowed only as an intentional
+   transition while that address still redirects to the Kiddo one, and retire it
+   once no one signs in there. The app builds the callback from the origin the
+   browser is on, so every origin people use needs its own exact entry. For local
    development allow `http://127.0.0.1:3001/auth/callback` in the appropriate dev
    project. Avoid production preview-domain wildcards. App callback success is
    fixed to `/`; failure is fixed to `/sign-in`. Caller-supplied `next` URLs are
@@ -104,7 +108,7 @@ for migration order, capacity enforcement, storage guards, and release checks.
 Run `npm test`, `npm run typecheck`, `npm run build`, and
 `node scripts/integration.mjs` with the existing fixture environment described in
 the README. The integration runner starts an external Supabase-shaped HTTP
-fixture and the Python model/gateway fixtures. It verifies OAuth provider/scopes,
+fixture and the backend fixture, a fake model behind the real Go gateway. It verifies OAuth provider/scopes,
 a one-use PKCE code and verifier, Google account creation/sign-in, cancellation,
 unverified/non-Google denial, same-origin fixed redirects, account isolation,
 logout/replay, cross-tab stream cancellation, images, and existing
@@ -118,6 +122,3 @@ and anonymous sign-in are disabled in the hosted dashboard. Apply SQL before app
 cutover. Hosted Google verification remains pending until provider setup and
 real account tests are completed; a fixture pass is not a hosted login pass.
 
-Normal Git deployments require no generated document index. Merge and production deployment require separate approval.
-Do not remove old environment secrets until cutover is validated; rolling back to
-shared-password code restores the old authorization model.

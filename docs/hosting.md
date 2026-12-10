@@ -1,6 +1,6 @@
 # Where Kiddo Chat is hosted
 
-One row per hosted service: what runs there, how it gets its code, and what a merge to `main` does to it. Settings are listed by name only. **Write-only** marks a setting whose value no tool reads back; it is changed by entering a new value. Settings that [Pod migration](../inference/docs/POD-MIGRATION.md) lists (the Pod IDs and the per-profile chat URLs) are described there and only named here.
+One row per hosted service: what runs there, how it gets its code, and what a merge to `main` does to it. Settings are listed by name only. **Write-only** marks a setting whose value no tool reads back; it is changed by entering a new value. Settings that [Pod migration](../inference/docs/POD-MIGRATION.md) lists (the Pod ID and the chat URL) are described there and only named here.
 
 Only the Chat app deploys on merge. Inference and Monitoring change only when someone runs a workflow or changes a hosted setting.
 
@@ -10,7 +10,7 @@ Only the Chat app deploys on merge. Inference and Monitoring change only when so
 - **Code:** Vercel's Git integration builds `chat/` (the project's root directory) from `alstomli/kiddo-chat`. Every push to a branch builds a Preview deployment; a push to `main` builds and promotes Production. A failing Next.js build (type errors included) leaves Production on the previous deployment.
 - **A merge to `main`:** redeploys the Chat app with the merged `chat/` code and the Production settings as they stand. It leaves Vercel settings, the Supabase schema and everything outside `chat/` untouched.
 - **Settings (Production; Preview holds values only for a few named branches):**
-  - Read by the app: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `CHAT_DIAGNOSTICS_ENABLED`, and write-only `RUNPOD_4BIT_CHAT_URL`, `RUNPOD_4BIT_CHAT_TOKEN`, `RUNPOD_BF16_CHAT_URL`, `RUNPOD_BF16_CHAT_TOKEN`, `CHAT_PREVIEW_MODE`. The chat URLs and tokens: see Pod migration. Meanings: `chat/.env.example`.
+  - Read by the app: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `CHAT_DIAGNOSTICS_ENABLED`, and write-only `RUNPOD_4BIT_CHAT_URL`, `RUNPOD_4BIT_CHAT_TOKEN`, `CHAT_PREVIEW_MODE`. The chat URLs and tokens: see Pod migration. Meanings: `chat/.env.example`.
   - From the shared-password release, read by nothing in `chat/src`: write-only `CHAT_PASSWORD`, `SESSION_SECRET`, `RUNPOD_CHAT_URL`, `RUNPOD_CHAT_TOKEN`, `MODEL_NAME`.
 
 ### Change the Vercel Git connection
@@ -29,7 +29,7 @@ No connector tool changes it; the user does it in the dashboard.
 - **Code:** each service runs a published image by tag from `zihan000/qwen-inference` (see the next section); neither builds from the repository. `prometheus` also runs `prometheus/scripts/start-prometheus.sh` from the variable `PROMETHEUS_STARTUP_SCRIPT` through a custom start command (`prometheus/README.md`).
 - **A merge to `main`:** changes neither service. A merged `prometheus/` or `grafana/` change reaches Railway only when someone publishes a new image and sets its tag in the service's Source, or copies the merged startup script into `PROMETHEUS_STARTUP_SCRIPT`, and then deploys the service. Grafana dashboards live in Grafana's database and change through Grafana, not through `grafana/dashboards/`.
 - **Settings:** variable values are readable with the Railway tools, including the secrets, so read names from the service config instead.
-  - `prometheus`: `RUNPOD_4BIT_POD_ID`, `RUNPOD_BF16_POD_ID` (see Pod migration), `RUNPOD_METRICS_TOKEN` (secret), `PROMETHEUS_STARTUP_SCRIPT`, `METRICS_RETENTION_TIME`, `METRICS_RETENTION_SIZE`, `PORT`, `RAILWAY_RUN_UID`. Meanings: `prometheus/README.md`.
+  - `prometheus`: `RUNPOD_4BIT_POD_ID` (see Pod migration), `RUNPOD_METRICS_TOKEN` (secret), `PROMETHEUS_STARTUP_SCRIPT`, `METRICS_RETENTION_TIME`, `METRICS_RETENTION_SIZE`, `PORT`, `RAILWAY_RUN_UID`. Meanings: `prometheus/README.md`.
   - `grafana`: `GF_SECURITY_ADMIN_USER`, `GF_SECURITY_ADMIN_PASSWORD` (secret), `GF_SERVER_ROOT_URL`, `GF_SERVER_HTTP_PORT`, `GF_SECURITY_COOKIE_SECURE`, `GF_AUTH_ANONYMOUS_ENABLED`, `GF_USERS_ALLOW_SIGN_UP`, `PROMETHEUS_URL`, `PORT`, `RAILWAY_RUN_UID`. Meanings: `grafana/README.md`.
 
 ## Docker Hub: published images
@@ -41,10 +41,10 @@ No connector tool changes it; the user does it in the dashboard.
 
 ## Runpod: Inference Pods
 
-- **Pods:** one Pod per profile, `4bit` and `bf16`. Each profile's current Pod, image digest and release are recorded in `inference/deployments/qwen-<profile>/CURRENT.md`.
-- **Code:** a Pod runs a published Inference image by digest. The image changes only through the manual workflow `.github/workflows/deploy.yml` (**Deploy or roll back Runpod image**), run on `main` with a profile and an image digest, or through `inference/scripts/deploy-runpod.py`. The deploy restores the previous image when its checks fail.
-- **A merge to `main`:** changes no Pod. Moving a profile to another Pod: follow Pod migration.
-- **Settings:** each Pod's environment variables (`MODEL_PROFILE`, `SERVED_MODEL_NAME`, the `CHAT_*` and `METRICS_*` switches, `JUPYTER_ENABLED` and the engine limits), readable with the Runpod tools' Pod listing; write-only `JUPYTER_PASSWORD` and `TAVILY_API_KEY`. A deploy keeps them, and `deploy-runpod.py copy-env` copies them to another Pod. The chat and metrics tokens live as files on the Pod's volume (see Pod migration).
+- **Pod:** one Pod serves the 4-bit model. Its current Pod, image digest and release are recorded in `inference/deployments/qwen-4bit/CURRENT.md`.
+- **Code:** a Pod runs a published Inference image by digest. The image changes only through the manual workflow `.github/workflows/deploy.yml` (**Deploy or roll back Runpod image**), run on `main` with an image digest, or through `inference/scripts/deploy-runpod.py`. The deploy restores the previous image when its checks fail.
+- **A merge to `main`:** changes no Pod. Moving the Pod: follow Pod migration.
+- **Settings:** the Pod's environment variables (`MODEL_PROFILE`, which the Pod's release `0.22.0` still needs, because its launcher defaults a missing value to `bf16` and its gateway reads it, but which merged source ignores, `SERVED_MODEL_NAME`, the `CHAT_*` and `METRICS_*` switches, `JUPYTER_ENABLED` and the engine limits), readable with the Runpod tools' Pod listing; write-only `JUPYTER_PASSWORD` and `TAVILY_API_KEY`. A deploy keeps them, and `deploy-runpod.py copy-env` copies them to another Pod. The chat and metrics tokens live as files on the Pod's volume (see Pod migration).
 
 ## Supabase: accounts and chat history
 
@@ -59,5 +59,5 @@ No connector tool changes it; the user does it in the dashboard.
 - **Code:** it holds settings only. Both manual workflows and the pull-request checks run from the repository on GitHub-hosted runners.
 - **A merge to `main`:** changes no setting and starts no deploy.
 - **Settings:**
-  - Variables: `RUNPOD_4BIT_POD_ID`, `RUNPOD_BF16_POD_ID` (see Pod migration), and `RUNPOD_POD_ID`, which no workflow reads.
-  - Secrets (write-only): `RUNPOD_API_KEY`, `RUNPOD_4BIT_CHAT_TOKEN`, `RUNPOD_BF16_CHAT_TOKEN`, `TAVILY_API_KEY`, and `RUNPOD_CHAT_TOKEN`, which no workflow reads. The deploy workflow also reads `RUNPOD_METRICS_TOKEN`; while it is unset, the deploy skips its metrics check.
+  - Variables: `RUNPOD_4BIT_POD_ID` (see Pod migration), and `RUNPOD_POD_ID`, which no workflow reads.
+  - Secrets (write-only): `RUNPOD_API_KEY`, `RUNPOD_4BIT_CHAT_TOKEN`, `TAVILY_API_KEY`, and `RUNPOD_CHAT_TOKEN`, which no workflow reads. The deploy workflow also reads `RUNPOD_METRICS_TOKEN`; while it is unset, the deploy skips its metrics check.

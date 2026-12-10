@@ -6,14 +6,14 @@
 
 - a file is an archive (`.zip`, `.tar`, `.gz`, `.tgz`, `.bz2`, `.xz`, `.7z`, `.rar`, `.zst`)
 - a file is larger than 2 MiB (`MAX_TRACKED_FILE_BYTES`); the largest legitimate file today is
-  `docs/reports/2026-11-13-combined-capacity/analysis.json` at about 0.9 MB
+  `chat/package-lock.json` at about 0.3 MB
 - a text file is not valid UTF-8, or contains the Unicode replacement character U+FFFD
 - a relative link in a Markdown file points at a path that is not tracked; the failure names the line
 
 External links, links inside code, and pure `#anchor` links are skipped, so the check makes no network
 requests. Images and fonts, and any file containing a NUL byte, are treated as binary and skip the text checks.
 
-Run it locally from anywhere in the checkout, with no dependencies beyond Python 3:
+The script finds the checkout itself, so it runs from any directory when given its path. The commands in this file are written for the repository root. It needs no dependencies beyond Python 3:
 
 ```sh
 python scripts/check-repo-hygiene.py

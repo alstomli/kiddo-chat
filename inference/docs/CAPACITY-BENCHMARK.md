@@ -3,7 +3,7 @@
 `scripts/benchmark-capacity.py` measures the private base-text engine on the
 inference host. It bypasses the authenticated gateway. Its results do not change
 or describe website admission quotas, per-account limits, image input, tools,
-LoRA inference, or public network performance.
+or public network performance.
 
 Install `aiohttp` for the runner and tests. The CLI also needs the deployment's
 existing `transformers` and tokenizer files; it never downloads model files.
@@ -82,5 +82,5 @@ services. Any temporary alternate supervisor must own and stop load generation
 before engine restoration, preserve image/model/volume/environment, provide
 ordinary ingress isolation, and enforce an absolute self-expiring lease.
 Restore only fields actually changed, verify complete configuration equality,
-then verify original runtime settings, health, metrics, base/adapter streams,
+then verify original runtime settings, health, metrics, streams,
 gateway quotas, and absence of benchmark processes or queued requests.

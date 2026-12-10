@@ -1,8 +1,8 @@
 import { parseSourceMetadata } from "./history-metadata";
 import { parseWebMetadata } from "./web-search";
-import { isModelId, type ModelId } from "./models";
-import { isOneOf, isRecord, optionalBoolean, optionalString } from "./narrowing";
-import { dropGeneratedImages, hasSupportedModels, withModelTags, type Conversation, type Message } from "./storage";
+import { MODEL, type ModelId } from "./models";
+import { isOneOf, isRecord, optionalString } from "./narrowing";
+import { dropGeneratedImages, isCurrentModelChat, type Conversation, type Message } from "./storage";
 
 export const CLOUD_CACHE_KEY = "qwen-chat.cloud-history.v1";
 export const HISTORY_NOTICE_KEY = "qwen-chat.history-notice.v1";
@@ -21,23 +21,18 @@ const LOAD_FAILED = "Couldn't load this conversation. Try again.";
 export type HistoryEntry = { chat: Conversation; revision: number; loaded: boolean; state: SaveState; createdAt: string; fingerprint?: string; operation?: { id: string; payload: ReturnType<typeof cloudPayload>; revision: number }; deleting?: boolean; mayExistRemotely?: boolean };
 export type HistoryRpc = (name: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
-type HistoryRow = { id: string; title: string; updatedAt: number; revision: number; cursor: unknown; model?: ModelId; useAdapter?: boolean };
-type HistoryPage = { title: string; model?: ModelId; useAdapter?: boolean; messages: Message[]; pageLength: number; revision: number; totalMessages: number; updatedAt: number };
+type HistoryRow = { id: string; title: string; updatedAt: number; revision: number; cursor: unknown; model: ModelId };
+type HistoryPage = { title: string; messages: Message[]; pageLength: number; revision: number; totalMessages: number; updatedAt: number };
 type SaveAcknowledgement = { status: "saved"; revision: number; evicted: string[]; usage?: HistoryUsage } | { status: Exclude<typeof SAVE_STATUSES[number], "saved"> };
 
-function hasOnlySupportedModels(value: Record<string, unknown>) {
-  const { model, messages } = value;
-  if (messages !== undefined && !Array.isArray(messages)) return false;
-  return hasSupportedModels({ model, messages });
-}
 function isHistoryUsage(value: unknown): value is HistoryUsage {
   return isRecord(value) && typeof value.bytes === "number" && typeof value.count === "number"
     && typeof value.maxBytes === "number" && typeof value.maxCount === "number" && typeof value.paused === "boolean";
 }
 function parseHistoryRow(row: Record<string, unknown>): HistoryRow {
-  const { id, title, updatedAt, revision, cursor, model, useAdapter } = row;
+  const { id, title, updatedAt, revision, cursor } = row;
   if (typeof id !== "string" || typeof title !== "string" || typeof updatedAt !== "number" || typeof revision !== "number") throw new Error("History unavailable");
-  return { id, title, updatedAt, revision, cursor, model: isModelId(model) ? model : undefined, useAdapter: optionalBoolean(useAdapter) };
+  return { id, title, updatedAt, revision, cursor, model: MODEL.id };
 }
 function parseCloudMessage(value: unknown): Message {
   if (!isRecord(value) || typeof value.id !== "string" || !isOneOf(MESSAGE_ROLES, value.role) || typeof value.content !== "string") throw new Error(LOAD_FAILED);
@@ -45,15 +40,15 @@ function parseCloudMessage(value: unknown): Message {
   if (value.role === "user") return { id, role: "user", content, imageName: optionalString(value.imageName),
     docsMode: value.docsMode === true ? true : undefined, searchRequested: value.searchRequested === true ? true : undefined };
   return { id, role: "assistant", content, state: isOneOf(ANSWER_STATES, value.state) ? value.state : undefined,
-    model: isModelId(value.model) ? value.model : undefined, useAdapter: optionalBoolean(value.useAdapter),
+    model: MODEL.id,
     note: optionalString(value.note), docsSources: parseSourceMetadata(value.docsSources), webSearch: parseWebMetadata(value.webSearch) };
 }
 function parseHistoryPage(data: Record<string, unknown>, payload: Record<string, unknown>): HistoryPage {
   const { revision, totalMessages, updatedAt } = data;
-  const { title, model, useAdapter, messages } = payload;
+  const { title, messages } = payload;
   if (typeof revision !== "number" || typeof totalMessages !== "number" || typeof updatedAt !== "number"
     || typeof title !== "string" || !Array.isArray(messages)) throw new Error(LOAD_FAILED);
-  return { title, model: isModelId(model) ? model : undefined, useAdapter: optionalBoolean(useAdapter),
+  return { title,
     messages: dropGeneratedImages(messages).map(parseCloudMessage), pageLength: messages.length, revision, totalMessages, updatedAt };
 }
 function parseSaveAcknowledgement(data: unknown): SaveAcknowledgement {
@@ -66,15 +61,13 @@ function parseSaveAcknowledgement(data: unknown): SaveAcknowledgement {
 }
 const isSavableMessage = (message: Message) => message.role === "user" || message.state;
 
-export function cloudPayload(chat: Conversation): Pick<Conversation, "title" | "model" | "useAdapter" | "messages"> {
+export function cloudPayload(chat: Conversation): Pick<Conversation, "title" | "model" | "messages"> {
   return {
-    title: chat.title.slice(0, 160), model: isModelId(chat.model) ? chat.model : undefined,
-    useAdapter: optionalBoolean(chat.useAdapter),
+    title: chat.title.slice(0, 160), model: MODEL.id,
     messages: dropGeneratedImages(chat.messages).filter(isSavableMessage).map(m => ({
       id: m.id, role: m.role, content: m.content,
       ...(m.role === "user" ? { imageName: m.imageName?.slice(0, 160), docsMode: m.docsMode === true ? true : undefined, searchRequested: m.searchRequested === true ? true : undefined } : {
-        state: m.state, model: isModelId(m.model) ? m.model : undefined,
-        useAdapter: optionalBoolean(m.useAdapter),
+        state: m.state, model: MODEL.id,
         note: m.state === "error" ? "The reply failed. Please retry." : m.state === "stopped" ? "You stopped this reply." : undefined,
         docsSources: parseSourceMetadata(m.docsSources),
         webSearch: parseWebMetadata(m.webSearch),
@@ -83,10 +76,10 @@ export function cloudPayload(chat: Conversation): Pick<Conversation, "title" | "
   };
 }
 export function historyMarkdown(chats: Conversation[]) {
-  return chats.map(chat => `# ${chat.title}\n\n${chat.messages.map(m => `## ${m.role === "user" ? "You" : "Assistant"}${m.model ? ` (${m.model}${m.useAdapter === true ? " + adapter" : ""})` : ""}\n\n${m.content}${m.imageName ? `\n\n[Image filename: ${m.imageName}; image not included]` : ""}${m.state ? `\n\n_State: ${m.state}_` : ""}${m.note ? `\n\n${m.note}` : ""}${m.docsSources?.map(s => `\n\n[${s.id}] ${s.heading}: ${s.url}`).join("") ?? ""}${m.webSearch ? `\n\n_${m.webSearch.sources.length ? "Web search" : "Reply"}: ${m.webSearch.outcome}_` + m.webSearch.sources.map(s => `\n\n[${s.sourceId}] ${s.title}: ${s.url} (retrieved ${s.retrievedAt}; ${s.evidenceKind})`).join("") : ""}`).join("\n\n")}`).join("\n\n---\n\n");
+  return chats.map(chat => `# ${chat.title}\n\n${chat.messages.map(m => `## ${m.role === "user" ? "You" : "Assistant"}${m.model ? ` (${m.model})` : ""}\n\n${m.content}${m.imageName ? `\n\n[Image filename: ${m.imageName}; image not included]` : ""}${m.state ? `\n\n_State: ${m.state}_` : ""}${m.note ? `\n\n${m.note}` : ""}${m.docsSources?.map(s => `\n\n[${s.id}] ${s.heading}: ${s.url}`).join("") ?? ""}${m.webSearch ? `\n\n_${m.webSearch.sources.length ? "Web search" : "Reply"}: ${m.webSearch.outcome}_` + m.webSearch.sources.map(s => `\n\n[${s.sourceId}] ${s.title}: ${s.url} (retrieved ${s.retrievedAt}; ${s.evidenceKind})`).join("") : ""}`).join("\n\n")}`).join("\n\n---\n\n");
 }
 export function exportHistory(chats: Conversation[], format: "json" | "md") {
-  const safe = chats.filter(hasSupportedModels).map(chat => ({ id: chat.id, updatedAt: chat.updatedAt, ...cloudPayload(chat) }));
+  const safe = chats.filter(isCurrentModelChat).map(chat => ({ id: chat.id, updatedAt: chat.updatedAt, ...cloudPayload(chat) }));
   const blob = new Blob([format === "json" ? JSON.stringify(safe, null, 2) : historyMarkdown(safe)], { type: format === "json" ? "application/json" : "text/markdown;charset=utf-8" });
   const url = URL.createObjectURL(blob); const link = document.createElement("a");
   link.href = url; link.download = `kiddo-history-${new Date().toISOString().slice(0, 10)}.${format}`; link.click();
@@ -108,10 +101,10 @@ export class CloudHistoryStore {
       const rows: HistoryEntry[] = JSON.parse(this.storage.getItem(this.key) ?? "[]");
       if (Array.isArray(rows)) for (const e of rows) {
         if (!e?.chat?.id || !Array.isArray(e.chat.messages) || typeof e.revision !== "number"
-          || !hasSupportedModels(e.chat) || (e.operation && !hasSupportedModels(e.operation.payload))) continue;
+          || !isCurrentModelChat(e.chat) || (e.operation && !isCurrentModelChat(e.operation.payload))) continue;
         if (e.operation && Array.isArray(e.operation.payload.messages)) e.operation = { ...e.operation,
           payload: { ...e.operation.payload, messages: dropGeneratedImages(e.operation.payload.messages) } };
-        e.chat = withModelTags({ ...e.chat, ...cloudPayload(e.chat) });
+        e.chat = { ...e.chat, ...cloudPayload(e.chat) };
         if (e.fingerprint !== undefined) e.fingerprint = JSON.stringify(cloudPayload(e.chat));
         this.entries.set(e.chat.id, e);
       }
@@ -142,7 +135,7 @@ export class CloudHistoryStore {
       const supportedRows: HistoryRow[] = [];
       for (const row of rows) {
         if (!isRecord(row)) throw new Error("History unavailable");
-        if (hasOnlySupportedModels(row)) supportedRows.push(parseHistoryRow(row));
+        if (isCurrentModelChat(row)) supportedRows.push(parseHistoryRow(row));
       }
       const mutatedSinceRequest = epoch !== this.mutationEpoch;
       if (mutatedSinceRequest) { this.ready = true; this.changed(); return; }
@@ -160,7 +153,7 @@ export class CloudHistoryStore {
         const current = this.entries.get(row.id);
         if (current?.deleting || current?.operation || this.protectedChat(row.id) || (current && current.state !== "saved" && current.state !== "saving")) continue;
         if (!current || current.revision < row.revision) {
-          this.entries.set(row.id, { chat: withModelTags({ id: row.id, title: row.title, updatedAt: row.updatedAt, messages: [], model: row.model, useAdapter: row.useAdapter }), revision: row.revision, loaded: false, state: "saved", createdAt: new Date(row.updatedAt).toISOString() });
+          this.entries.set(row.id, { chat: { id: row.id, title: row.title, updatedAt: row.updatedAt, messages: [], model: row.model }, revision: row.revision, loaded: false, state: "saved", createdAt: new Date(row.updatedAt).toISOString() });
         }
       }
       this.offline = false; this.ready = true;
@@ -188,11 +181,11 @@ export class CloudHistoryStore {
         if (response.error) throw new Error(LOAD_FAILED);
         if (!response.data) { this.entries.delete(id); this.merge([], [id]); this.persist(); return null; }
         if (!isRecord(response.data) || !isRecord(response.data.payload)) throw new Error(LOAD_FAILED);
-        if (!hasOnlySupportedModels(response.data.payload)) { this.entries.delete(id); this.merge([], [id]); this.persist(); return null; }
+        if (!isCurrentModelChat(response.data.payload)) { this.entries.delete(id); this.merge([], [id]); this.persist(); return null; }
         const data = parseHistoryPage(response.data, response.data.payload);
         if (revision !== undefined && revision !== data.revision) { changed = true; break; }
         revision = data.revision;
-        result ??= { id, title: data.title, model: data.model, useAdapter: data.useAdapter, messages: [], updatedAt: data.updatedAt };
+        result ??= { id, title: data.title, model: MODEL.id, messages: [], updatedAt: data.updatedAt };
         result.messages.push(...data.messages); offset += data.pageLength;
         if (offset >= data.totalMessages) break;
         if (!data.pageLength) throw new Error("Incomplete history page");
@@ -201,15 +194,14 @@ export class CloudHistoryStore {
       const entry = this.entries.get(id);
       if (!entry || entry.operation || entry.deleting) return entry?.chat ?? null;
       if (entry.revision > revision!) continue;
-      result = withModelTags(result!);
-      entry.chat = result; entry.revision = revision!; entry.loaded = true;
+      entry.chat = result!; entry.revision = revision!; entry.loaded = true;
       entry.fingerprint = JSON.stringify(cloudPayload(result!));
       this.merge([result!]); this.persist(); return result!;
     }
     throw new Error("This conversation keeps changing on another device. Try again.");
   }
   stage(chat: Conversation) {
-    if (this.disposed || !hasSupportedModels(chat)) return;
+    if (this.disposed || !isCurrentModelChat(chat)) return;
     let entry = this.entries.get(chat.id);
     if (entry && (!entry.loaded || entry.deleting)) return;
     const payload = cloudPayload(chat), fingerprint = JSON.stringify(payload);

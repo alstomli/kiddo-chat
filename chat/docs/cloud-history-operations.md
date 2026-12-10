@@ -4,7 +4,7 @@ This runbook describes the current source requirements; it does not establish wh
 
 ## Migration order
 
-Apply missing reviewed migrations in filename order, checking the target's migration records and actual schema first. Fresh installations need all nine; existing installations need only their unapplied suffix. Do not replay fresh-install SQL or assume an earlier release's hosted state.
+Apply missing reviewed migrations in filename order, checking the target's migration records and actual schema first. Fresh installations need all ten; existing installations need only their unapplied suffix. Do not replay fresh-install SQL or assume an earlier release's hosted state.
 
 | Order | Migration | Purpose |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ Apply missing reviewed migrations in filename order, checking the target's migra
 | 7 | `202611110003_versioned_image_history_reads.sql` | `get_chat_history_v2`; protects edits from older readers |
 | 8 | `202611110004_versioned_image_history_writes.sql` | `save_chat_v2`; protects edits from older writers |
 | 9 | `202611190001_4bit_history.sql` | 4-bit and BF16 history writes |
+| 10 | `202612010001_4bit_only_history.sql` | 4-bit-only history writes; deletes bf16 and untagged rows. Run by hand after the 4-bit-only Chat app is live; see [4-bit-only history](#4-bit-only-history) |
 
 Migration files live in [supabase/migrations](../supabase/migrations). The current client requires the versioned read/write RPCs before activation. Keep the legacy guards: older open tabs must receive reload/conflict responses rather than strip edit intent. New client and legacy operations share session, ownership, revision and quota protections.
 
@@ -249,10 +250,11 @@ $env:CHAT_TEST_PGLITE = 'D:\path\to\verification\node_modules\@electric-sql\pgli
 node scripts/check-history-sql.mjs
 ```
 
-The six suites cover existing-account admission and rollback, RLS and privileges,
+The suites cover existing-account admission and rollback, RLS and privileges,
 idempotency and revisions, count/UTF-8 limits and whole-chat eviction, paginated
-messages, bounded deletion markers and delayed-save rejection, and storage guard
-hysteresis. Guard threshold checks replace only the physical-size measurement
+messages, bounded deletion markers and delayed-save rejection, storage guard
+hysteresis, and the model rules: the 4-bit-only cleaner, and the 4-bit-only
+migration's delete, tombstones, freed quota and prerequisite checks. Guard threshold checks replace only the physical-size measurement
 inside the production function with a controlled local value. No hosted service
 is contacted. PGlite serializes its single connection: parallel submissions here
 do not replace the independent PostgreSQL-session race checks below.
@@ -342,25 +344,58 @@ intact. Any destructive schema rollback or backup restore needs a protected back
 explicit data-loss review, and release approval. There is no guaranteed lossless
 rollback once deletion/eviction or post-backup writes have occurred.
 
-## BF16-only model writes
+## 4-bit-only history
 
-Superseded by [4-bit model writes](#4-bit-model-writes) once `202611190001_4bit_history.sql` is applied.
+`202612010001_4bit_only_history.sql` makes cloud history hold only 4-bit chats.
+It replaces the payload cleaner and deletes rows in one transaction. It adds no
+table or RPC and changes no quota.
 
-After the web-search metadata migration, apply `202611100002_bf16_only.sql`.
-The payload cleaner accepts the BF16 model ID and rejects explicitly unsupported
-conversation or assistant-answer IDs. Missing optional model metadata remains
-accepted. Existing rows and earlier migration files remain unchanged. The frontend
-omits explicit unsupported histories from local cache, cloud listings, and loaded
-message pages. Hidden cloud rows still count against the account storage quota;
-this update does not delete them or stop any model service.
+- The cleaner accepts only `4bit` as the conversation model and as every answer
+  model, and requires both tags: bf16, untagged and unknown conversations and
+  answers are rejected. It no longer keeps `useAdapter`.
+- Every row whose conversation tag, or any answer tag, is missing or not `4bit`
+  is deleted. Saved generated-image answers are not checked, by the owner's
+  decision of 2026-12-01 ([ADR 0011](../../docs/adr/0011-serve-one-model-and-remove-the-bf16-profile.md)):
+  they came from the image model, not bf16, and the Chat app drops them before
+  reading a chat, so a 4-bit chat that holds one is kept. Known cost: that hidden
+  image metadata still counts toward the account's 2,000,000-byte limit until the
+  chat is deleted. Each deleted row gets the same deletion
+  tombstone that deleting a conversation writes, so an older browser cannot
+  re-create it while the tombstone lasts.
+- Usage, the 50-conversation cap and the 2,000,000-byte cap are computed over
+  every row an account has, whatever its model, and eviction and listing see every
+  row. Hidden bf16 and untagged rows therefore used quota, could push 4-bit chats
+  out by eviction, and filled list pages. After the delete, usage counts only the
+  remaining 4-bit rows.
+- It first checks that the history tables, `clean_web_search_metadata`,
+  `save_chat_v2` and the 4-bit cleaner from `202611190001_4bit_history.sql` exist,
+  and refuses to run otherwise. It locks the account table while it runs, so saves
+  wait and then meet the new cleaner. Reapplying it changes nothing.
 
-## 4-bit model writes
+**Merging does not apply it.** Nothing applies migrations on merge. The owner runs
+it by hand on the live database, in this order:
 
-Apply `202611190001_4bit_history.sql` before activating a frontend that saves
-4-bit chats. It replaces only the payload cleaner: it now accepts the `4bit` and
-`bf16` model IDs and still rejects any other explicit conversation or answer
-model ID. It changes no table, row, quota or RPC, and is safe to reapply. Rows
-already tagged `4bit` from the earlier AWQ model are untouched; the frontend shows
-them again under the 4-bit model. Conversations and answers saved without a model
-tag still load as BF16. Without this migration, the first 4-bit save is rejected
-and that browser pauses cloud saving (chats stay local until Retry succeeds).
+1. The Chat app change (#111) and this migration (#112) merge together, and the new
+   Chat app is live in Vercel Production. It tags every save `4bit`, so no save
+   from the live app is rejected after the migration.
+2. Back up the live database (see step 4 of the [preflight](#preflight-before-any-hosted-changes)).
+3. Run the migration in the SQL editor.
+
+Until the migration runs, a 4-bit chat that contains a bf16 or untagged answer can
+appear in the sidebar, disappear when it is opened, and reappear on the next
+refresh: the list sees only the conversation tag, and the answer tags are checked
+when the chat loads. Running the migration deletes those rows and ends this, so run
+it soon after the new Chat app is live.
+
+The delete cannot be undone except by restoring that backup. An older tab that
+saves a bf16 or untagged chat after the migration is rejected, and that chat stays
+local in that browser.
+
+Known limitation: a pending save carrying `useAdapter` that reached the database
+before the migration, lost its acknowledgement, and is retried with the same
+operation ID after it comes back as a conflict, because the stored row keeps
+`useAdapter` and the new cleaner drops it. The Chat app before the removal never put
+`useAdapter` into a 4-bit chat's save, so this needs a save left pending by an
+earlier app version as well. The chat then says it changed on another device; the
+cloud row already holds that save, and the browser copy can be exported with
+**Export JSON**.

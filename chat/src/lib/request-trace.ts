@@ -48,7 +48,7 @@ function validateRequestPayload(payload: Record<string, unknown>) {
   if (!isRecord(sent) || !hasOnlyKeys(sent, REQUEST_FIELDS)) throw new Error("Unexpected model request field.");
   if (typeof sent.model !== "string" || !sent.model || !Array.isArray(sent.messages) || !sent.messages.length || sent.messages.length > 820 || typeof sent.max_tokens !== "number" || !Number.isSafeInteger(sent.max_tokens) || sent.max_tokens < 1 || typeof sent.temperature !== "number" || !Number.isFinite(sent.temperature) || typeof sent.stream !== "boolean") throw new Error("Invalid model request.");
   validateRequestMessages(sent.messages);
-  if (!isRecord(payload.effective) || typeof payload.effective.useAdapter !== "boolean" || typeof payload.effective.reuseCachedPrefixes !== "boolean" || !isRecord(payload.effective.settings)) throw new Error("Invalid effective settings.");
+  if (!isRecord(payload.effective) || (payload.effective.useAdapter !== undefined && typeof payload.effective.useAdapter !== "boolean") || typeof payload.effective.reuseCachedPrefixes !== "boolean" || !isRecord(payload.effective.settings)) throw new Error("Invalid effective settings.");
 }
 function validateResponseChoices(choices: unknown) {
   if (choices !== undefined && !Array.isArray(choices)) throw new Error("Invalid model response.");

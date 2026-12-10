@@ -50,7 +50,7 @@ func testGateway(t *testing.T, c Config, h http.Handler) (*Gateway, *httptest.Se
 func basicUpstream(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/v1/models":
-		io.WriteString(w, `{"data":[{"id":"qwen-bf16","max_model_len":40960}]}`)
+		io.WriteString(w, `{"data":[{"id":"qwen-4bit","max_model_len":40960}]}`)
 	case "/tokenize":
 		io.WriteString(w, `{"count":10}`)
 	case "/health":
@@ -247,7 +247,6 @@ func TestImageValidationAndAnimation(t *testing.T) {
 
 func TestImageStreamErrorCannotEchoInput(t *testing.T) {
 	c := testConfig()
-	c.ModelProfile = "bf16"
 	c.ImageInput = true
 	_, server := testGateway(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" {
@@ -357,45 +356,78 @@ func TestSlowDownstreamReaderReleasesReservation(t *testing.T) {
 	t.Fatal("slow downstream leaked admission reservation")
 }
 
-func TestFourBitHealthReportsOneAliasWithVisionAndRejectsAdapterRequests(t *testing.T) {
+func TestHealthReportsOneAliasWithVisionAndNoAdapterFields(t *testing.T) {
 	c := testConfig()
-	c.ModelProfile, c.Model, c.ImageInput = "4bit", "qwen-4bit", true
-	_, server := testGateway(t, c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/models" {
-			io.WriteString(w, `{"data":[{"id":"qwen-4bit","max_model_len":40960}]}`)
-			return
-		}
-		basicUpstream(w, r)
-	}))
+	c.ImageInput = true
+	_, server := testGateway(t, c, http.HandlerFunc(basicUpstream))
 	r, _ := http.NewRequest("GET", server.URL+"/health", nil)
 	r.Header.Set("Authorization", "Bearer "+strings.Repeat("t", 32))
 	response, e := http.DefaultClient.Do(r)
 	if e != nil {
 		t.Fatal(e)
 	}
-	var health struct {
-		Model                  string
-		AdapterToggleAvailable bool
-		ImageInput             map[string]any
-		WebSearch              struct{ Models []map[string]any }
-	}
+	defer response.Body.Close()
+	var health map[string]any
 	if e := json.NewDecoder(response.Body).Decode(&health); e != nil {
 		t.Fatal(e)
 	}
-	response.Body.Close()
-	if health.Model != "qwen-4bit" || health.AdapterToggleAvailable || health.ImageInput == nil {
-		t.Fatalf("4bit health: %+v", health)
+	if health["model"] != "qwen-4bit" || health["imageInput"] == nil {
+		t.Fatalf("health: %+v", health)
 	}
-	if len(health.WebSearch.Models) != 1 || health.WebSearch.Models[0]["model"] != "qwen-4bit" || health.WebSearch.Models[0]["useAdapter"] != false {
-		t.Fatalf("4bit web-search models: %+v", health.WebSearch.Models)
+	for _, field := range []string{"adapterToggleVersion", "adapterToggleAvailable"} {
+		if _, exists := health[field]; exists {
+			t.Fatalf("health still reports %s: %+v", field, health)
+		}
 	}
-	request := strings.TrimSuffix(testRequest, "}") + `,"useAdapter":true}`
-	response, e = http.DefaultClient.Do(authorizedRequest(context.Background(), server.URL, request))
-	if e != nil {
-		t.Fatal(e)
+	webSearch, _ := health["webSearch"].(map[string]any)
+	models, _ := webSearch["models"].([]any)
+	if len(models) != 1 {
+		t.Fatalf("web-search models: %+v", webSearch)
 	}
-	response.Body.Close()
-	if response.StatusCode != 400 {
-		t.Fatalf("adapter request on 4bit: status %d", response.StatusCode)
+	entry, _ := models[0].(map[string]any)
+	if _, exists := entry["useAdapter"]; exists || entry["model"] != "qwen-4bit" {
+		t.Fatalf("web-search model entry: %+v", entry)
+	}
+}
+
+func TestChatResponseHasNoAdapterHeader(t *testing.T) {
+	c := testConfig()
+	c.ImageInput = true
+	_, server := testGateway(t, c, http.HandlerFunc(basicUpstream))
+	image := strings.TrimSuffix(testRequest, "}") + `,"image":"data:image/png;base64,` + base64.StdEncoding.EncodeToString(pngData(t, 1, 1)) + `"}`
+	for name, body := range map[string]string{"text": testRequest, "image": image} {
+		t.Run(name, func(t *testing.T) {
+			response, e := http.DefaultClient.Do(authorizedRequest(context.Background(), server.URL, body))
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer response.Body.Close()
+			io.Copy(io.Discard, response.Body)
+			if response.StatusCode != 200 {
+				t.Fatalf("status %d, rejection %q", response.StatusCode, response.Header.Get("X-Chat-Rejection"))
+			}
+			if _, exists := response.Header["X-Chat-Adapter-Enabled"]; exists {
+				t.Fatal("response still carries the adapter header")
+			}
+		})
+	}
+}
+
+func TestRequestCarryingUseAdapterIsRejected(t *testing.T) {
+	c := testConfig()
+	c.ImageInput = true
+	_, server := testGateway(t, c, http.HandlerFunc(basicUpstream))
+	for _, value := range []string{"true", "false", "null", `"yes"`} {
+		t.Run(value, func(t *testing.T) {
+			request := strings.TrimSuffix(testRequest, "}") + `,"useAdapter":` + value + `}`
+			response, e := http.DefaultClient.Do(authorizedRequest(context.Background(), server.URL, request))
+			if e != nil {
+				t.Fatal(e)
+			}
+			response.Body.Close()
+			if response.StatusCode != 400 {
+				t.Fatalf("useAdapter %s: status %d", value, response.StatusCode)
+			}
+		})
 	}
 }

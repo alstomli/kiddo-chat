@@ -25,6 +25,7 @@ import uuid
 
 TOKEN = 'local-contract-test-token-' + 'x' * 40
 UPSTREAM_KEY = 'local-contract-upstream-key'
+RETIRED_SETTINGS = ('MODEL_PROFILE', 'LORA_ADAPTER_PATH', 'VLLM_BASE_MODEL_NAME')
 DONE = b'data: [DONE]\n\n'
 CONTENT = 'data: {"choices":[{"delta":{"content":"hello 世界"}}]}\n\n'.encode()
 FINISH = b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
@@ -40,9 +41,8 @@ def free_port():
 class FakeModel(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, adapter=False):
+    def __init__(self):
         super().__init__(('127.0.0.1', 0), ModelHandler)
-        self.adapter = adapter
         self.calls = []
         self.lock = threading.Lock()
         self.mode = None
@@ -99,11 +99,7 @@ class ModelHandler(BaseHTTPRequestHandler):
             return self.wait_for_disconnect()
         if self.server.mode == 'models-error':
             return self.reply({'error': 'SECRET upstream detail'}, 500)
-        cards = [{'id': 'qwen-bf16', 'max_model_len': self.server.capacity}]
-        if self.server.adapter:
-            cards = [{'id': 'qwen-bf16-base', 'max_model_len': self.server.capacity},
-                     {'id': 'qwen-bf16', 'parent': 'wrong' if self.server.mode == 'bad-lineage' else 'qwen-bf16-base'}]
-        self.reply({'data': cards})
+        self.reply({'data': [{'id': 'qwen-4bit', 'max_model_len': self.server.capacity}]})
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -159,26 +155,26 @@ class ModelHandler(BaseHTTPRequestHandler):
 
 
 class RunningGateway:
-    def __init__(self, kind, *, adapter=False, image=False, diagnostics=True, identity=True, user_rate=6, capacity=2, queue=6, rate=20):
+    def __init__(self, kind, *, retired=None, image=False, diagnostics=True, identity=True, user_rate=6, capacity=2, queue=6, rate=20):
         self.kind = kind
-        self.model = FakeModel(adapter)
+        self.model = FakeModel()
         self.thread = threading.Thread(target=self.model.serve_forever, daemon=True)
         self.thread.start()
         self.temp = tempfile.TemporaryDirectory(prefix='gateway-contract-')
         self.port = free_port()
         token_path = Path(self.temp.name) / 'token'
         token_path.write_text(TOKEN)
-        env = dict(os.environ)
+        env = {key: value for key, value in os.environ.items() if key not in RETIRED_SETTINGS + ('SERVED_MODEL_NAME',)}
         # Override every gateway input so inherited deployment settings cannot
         # select real services or reveal credentials in this local harness.
         env.update(CHAT_TOKEN_FILE=str(token_path), CHAT_HOST='127.0.0.1', CHAT_PORT=str(self.port),
-            VLLM_PORT=str(self.model.server_port), VLLM_API_KEY=UPSTREAM_KEY, SERVED_MODEL_NAME='qwen-bf16',
-            MAX_MODEL_LEN='40960', MAX_NUM_SEQS=str(capacity), MODEL_PROFILE='bf16',
+            VLLM_PORT=str(self.model.server_port), VLLM_API_KEY=UPSTREAM_KEY,
+            MAX_MODEL_LEN='40960', MAX_NUM_SEQS=str(capacity),
             CHAT_MAX_CONCURRENT=str(capacity), CHAT_MAX_WAITING=str(queue), CHAT_RATE_LIMIT_PER_MINUTE=str(rate),
             CHAT_IMAGE_INPUT_ENABLED=str(image).lower(), CHAT_DIAGNOSTICS_ENABLED=str(diagnostics).lower(),
             CHAT_REQUIRE_USER_ID=str(identity).lower(), CHAT_USER_MAX_CONCURRENT='1',
-            CHAT_USER_MAX_WAITING='1', CHAT_USER_RATE_LIMIT_PER_MINUTE=str(user_rate),
-            LORA_ADAPTER_PATH='local-fixture-adapter' if adapter else '', VLLM_BASE_MODEL_NAME='qwen-bf16-base' if adapter else '')
+            CHAT_USER_MAX_WAITING='1', CHAT_USER_RATE_LIMIT_PER_MINUTE=str(user_rate))
+        env.update(retired or {})
         command = [os.environ.get('CHAT_GATEWAY_BINARY', '/usr/local/bin/chat-gateway')]
         self.log = open(Path(self.temp.name) / 'gateway.log', 'w+b')
         try:
@@ -344,7 +340,7 @@ class GatewayContractTests(unittest.TestCase):
         with self.gateways() as gateways:
             self.check(gateways, body=request_body('hello <>&\u2028世界', model='attacker', tools=[{}], user='ignored'))
             payloads = [gateway.model.bodies('/v1/chat/completions')[-1] for gateway in gateways]
-            self.assertEqual('qwen-bf16', payloads[0]['model'])
+            self.assertEqual('qwen-4bit', payloads[0]['model'])
             self.assertNotIn('tools', payloads[0])
             self.assertEqual(CONTENT + FINISH + DONE, gateways[0].request()[2])
             for gateway in gateways:
@@ -422,6 +418,7 @@ class GatewayContractTests(unittest.TestCase):
                             record = json.loads(pending)
                             if record['kind'] == 'request':
                                 requests.append(record['payload']['sent'])
+                                self.assertNotIn('useAdapter', record['payload']['effective'])
                             pending = ''
                 self.assertEqual(gateways[0].model.bodies('/v1/chat/completions'), requests)
                 ordinary = b''.join(frame for frame in frames if not frame.startswith(b'event: chat-trace'))
@@ -436,27 +433,37 @@ class GatewayContractTests(unittest.TestCase):
                 self.assertEqual(64, len(first['cache_salt']))
                 self.assertNotEqual(first['cache_salt'], second['cache_salt'])
 
-    def test_adapter_routes_both_tokenization_and_generation(self):
-        with self.gateways(adapter=True) as gateways:
-            for enabled in (True, False):
-                results = self.check(gateways, body=request_body(useAdapter=enabled))
-                self.assertEqual(str(enabled).lower(), results[0][1]['x-chat-adapter-enabled'])
-                for gateway in gateways:
-                    self.assertEqual('qwen-bf16' if enabled else 'qwen-bf16-base', gateway.model.bodies('/tokenize')[-1]['model'])
-                    self.assertEqual(gateway.model.bodies('/tokenize')[-1]['model'], gateway.model.bodies('/v1/chat/completions')[-1]['model'])
-            for gateway in gateways:
-                gateway.model.mode = 'bad-lineage'
-            self.check(gateways, body=request_body(useAdapter=False), status=503)
+    def test_one_alias_whatever_the_retired_profile_and_adapter_settings(self):
+        for retired in ({}, {'MODEL_PROFILE': '4bit'}, {'MODEL_PROFILE': 'bf16'},
+                        {'MODEL_PROFILE': 'bf16', 'LORA_ADAPTER_PATH': 'local-fixture-adapter', 'VLLM_BASE_MODEL_NAME': 'qwen-bf16-base'}):
+            with self.subTest(retired=retired), self.gateways(retired=retired) as gateways:
+                health = json.loads(gateways[0].request('/health', method='GET')[2])
+                self.assertEqual('qwen-4bit', health['model'])
+                self.assertNotIn('adapterToggleVersion', health)
+                self.assertNotIn('adapterToggleAvailable', health)
+                self.assertEqual(['qwen-4bit'], [entry['model'] for entry in health['webSearch']['models']])
+                self.assertTrue(all('useAdapter' not in entry for entry in health['webSearch']['models']))
+                results = self.check(gateways)
+                self.assertNotIn('x-chat-adapter-enabled', results[0][1])
+                self.assertEqual('qwen-4bit', gateways[0].model.bodies('/tokenize')[-1]['model'])
+                self.assertEqual('qwen-4bit', gateways[0].model.bodies('/v1/chat/completions')[-1]['model'])
 
-    def test_images_require_opt_in_and_adapter_disabled(self):
+    def test_a_request_carrying_use_adapter_is_rejected(self):
+        with self.gateways(image=True) as gateways:
+            for value in (True, False, None):
+                with self.subTest(useAdapter=value):
+                    self.check(gateways, body=request_body(useAdapter=value), status=400)
+            self.assertFalse(gateways[0].model.bodies('/tokenize'))
+
+    def test_images_require_opt_in(self):
         with self.gateways() as gateways:
             results = self.check(gateways, body=request_body(image='invalid'), status=400)
             self.assertEqual('image_unsupported', results[0][1]['x-chat-rejection'])
-        with self.gateways(adapter=True, image=True) as gateways:
-            results = self.check(gateways, body=request_body(image=image_data()), status=400)
-            self.assertEqual('image_adapter', results[0][1]['x-chat-rejection'])
+        with self.gateways(image=True) as gateways:
             for fmt in ('PNG', 'JPEG', 'WEBP'):
-                self.check(gateways, body=request_body(image=image_data(fmt), useAdapter=False))
+                results = self.check(gateways, body=request_body(image=image_data(fmt)))
+                self.assertEqual('true', results[0][1]['x-chat-image-accepted'])
+                self.assertNotIn('x-chat-adapter-enabled', results[0][1])
 
     def test_image_validation_rejects_malformed_and_animated_files(self):
         from PIL import Image

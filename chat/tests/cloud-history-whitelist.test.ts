@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cloudPayload } from '../src/lib/cloud-history';
-import { MODELS } from '../src/lib/models';
+import { MODEL } from '../src/lib/models';
 
 const MIGRATIONS = join(import.meta.dirname, '..', 'supabase', 'migrations');
 function latestFunctionBody(name: string) {
@@ -44,7 +44,7 @@ const messageBaseSql = between(body, 'for m in select value', "if m->>'role' = '
 const conversationSql = body.slice(body.lastIndexOf('end loop;'));
 
 const sample = cloudPayload({
-  id: 'chat', title: 'title', updatedAt: 1, model: 'bf16', useAdapter: false,
+  id: 'chat', title: 'title', updatedAt: 1, model: '4bit',
   messages: [{ id: 'u', role: 'user', content: 'question' }, { id: 'a', role: 'assistant', content: 'answer', state: 'error' }],
 });
 const [userMessage, assistantMessage] = sample.messages;
@@ -68,7 +68,7 @@ test('cloud payload fixed reply notes match the SQL cleaner notes', () => {
   const sqlNotes = [...assistantSql.matchAll(/m->>'state' = '(\w+)' then clean := clean \|\| jsonb_build_object\('note','([^']*)'\)/g)]
     .map(([, state, note]) => [state, note]);
   const tsNotes = (['error', 'stopped', 'complete'] as const).map(state => [state, cloudPayload({
-    id: 'chat', title: 'title', updatedAt: 1, messages: [{ id: 'a', role: 'assistant', content: 'answer', state }],
+    id: 'chat', title: 'title', updatedAt: 1, model: '4bit', messages: [{ id: 'a', role: 'assistant', content: 'answer', state }],
   }).messages[0].note]).filter(([, note]) => note !== undefined);
   assert.deepEqual(tsNotes, sqlNotes);
 });
@@ -76,11 +76,11 @@ test('cloud payload fixed reply notes match the SQL cleaner notes', () => {
 test('cloud payload model IDs match the SQL cleaner model IDs', () => {
   const sqlModels = [...body.matchAll(/->>'model','?'?\) not in \(([^)]*)\)/g)].map(match => sorted(match[1].split(',').map(id => id.trim().replace(/'/g, ''))));
   assert.ok(sqlModels.length > 0, 'SQL cleaner no longer lists accepted model IDs');
-  for (const models of sqlModels) assert.deepEqual(models, sorted(MODELS.map(model => model.id)));
+  for (const models of sqlModels) assert.deepEqual(models, sorted([MODEL.id]));
 });
 
 const nestedMessage = cloudPayload({
-  id: 'chat', title: 'title', updatedAt: 1,
+  id: 'chat', title: 'title', updatedAt: 1, model: '4bit',
   messages: [{
     id: 'a', role: 'assistant', content: '', state: 'complete',
     docsSources: [{ id: 1, heading: 'Heading', url: 'https://docs.runpod.io/storage/network-volumes' }],

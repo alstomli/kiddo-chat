@@ -102,6 +102,10 @@ func TestTraceActualFittedRequestsAndImmutablePhases(t *testing.T) {
 			for _, record := range records {
 				if record["kind"] == "request" {
 					captures = append(captures, record["payload"].(map[string]any)["sent"].(map[string]any))
+					effective, _ := record["payload"].(map[string]any)["effective"].(map[string]any)
+					if _, exists := effective["useAdapter"]; exists || effective["settings"] == nil || effective["reuseCachedPrefixes"] == nil {
+						t.Fatalf("effective request settings: %+v", effective)
+					}
 				}
 			}
 			if !reflect.DeepEqual(captures, sent) {

@@ -9,11 +9,12 @@ sent to Tavily; snippets and extracted text are sent to the private model.
 
 ## Capability gate and compatibility status
 
-**The deployed Qwen models, adapters, chat templates and tool parsers have not
-been tested by this change. Keep web search disabled until controlled serving
-verification succeeds.** Local HTTP fixtures verify the OpenAI wire contract,
-not model quality or actual parser compatibility. Current deployment defaults
-remain unchanged. This change does not deploy, publish an image, or call models.
+The 4-bit model, alias `qwen-4bit` with the `qwen3_xml` parser, was verified against
+the Pod's private vLLM API and has web search enabled on the live Pod; see its
+[runtime snapshot](../deployments/qwen-4bit/CURRENT.md). **Any other model, chat
+template or tool parser is untested: keep web search disabled for it until
+controlled serving verification succeeds.** Local HTTP fixtures verify the OpenAI
+wire contract, not model quality or actual parser compatibility.
 
 Enable only after verifying the exact served alias with:
 
@@ -33,12 +34,12 @@ flags after the exact alias passes the checks below. Keep the provider key on
 the server. If applying configuration resets the container, allow for model
 reload rather than advertising readiness before verification is complete.
 The launcher never guesses a parser from a Qwen model name. The gateway gates
-each selected alias separately, so verifying an adapter does not verify its base.
+the served alias on its own verification match.
 
 The existing manual deployment workflow has explicit `web_search_action`
 choices: `keep` (default, preserves all current web settings), `stage`,
-`enable-base`, `enable-adapter`, and `disable`. Web actions target only the
-existing BF16 profile with its fixed base/adapter aliases and Go gateway. Store
+`enable-base`, and `disable`. Web actions target only the
+4-bit Pod with its single `qwen-4bit` alias and Go gateway. Store
 `TAVILY_API_KEY` as an encrypted secret in the GitHub production deployment
 environment, never a frontend variable. Staging merges the key and allowlisted
 `qwen3_xml` parser into the complete existing Pod environment, keeping gateway
@@ -58,7 +59,7 @@ responses must expose `usage.completion_tokens` including all generated tokens
 or impossible usage. Every call explicitly keeps the existing gateway's
 `enable_thinking:false` setting; reasoning-mode changes need separate validation.
 
-Use the exact vLLM image, tokenizer/template revision, model and adapter intended
+Use the exact vLLM image, tokenizer/template revision and model intended
 for rollout. Verify malformed calls, provider failure, empty results, context
 exhaustion, output caps, stop/disconnect and queue cancellation. Record evidence
 before setting verification flags. Verification is an operator assertion, not a
@@ -79,10 +80,8 @@ finish, multiple calls, malformed arguments or raw text never authorize a tool.
 An authenticated `GET /health` adds `webSearchVersion:1`,
 `webSearchAvailable:boolean`, and `webSearch:{provider:"tavily",reason,limits}`.
 Reasons are `disabled`, `missing_key`, `unverified_model`, or `ready`.
-The health capability describes the default served alias. Selecting another
-alias still requires its own verification match. `webSearch.models` contains
-`{model,useAdapter,available,reason}` for each supported adapter/base selection;
-clients use the matching `useAdapter` entry for their current selection.
+The health capability describes the served alias. `webSearch.models` contains one
+entry, `{model,available,reason}`, for that alias.
 
 Requests may include `webSearch:{version:1,mode:"off"|"auto"|"required"}`.
 The companion chat frontend now automatically submits `auto` for eligible text;
@@ -130,11 +129,13 @@ tokens. Evidence uses the serving tokenizer; provider JSON is capped at 1 MiB,
 with at most 5 results per search and 10 unique source IDs. Initial page text is
 bounded before tokenization. No automatic provider retries occur.
 
-`outputTokens` is an aggregate generated-token budget: reserve
-`min(2048, outputTokens/2)` for the final answer; each planner requests at most
-512 tokens from the remainder and deducts actual reported completion usage.
-The final request stays within its reserve. A small user budget may prevent
-valid tool calls; it fails rather than silently raising the budget. Context
+`outputTokens` is an aggregate generated-token budget. The final answer keeps a
+reserve of `min(2048, outputTokens/2)`. Each planner call asks for
+`min(2048, remaining - reserve)` tokens, where `remaining` is the budget left
+after earlier calls, and the call's actual reported completion usage is then
+deducted. Planning stops once that value is zero or less. The final request stays
+within its reserve. A small user budget may prevent valid tool calls; it fails
+rather than silently raising the budget. Context
 fitting counts full messages and the same tool schemas before each planner,
 reserving final output and user safety tokens. Initial fitting can trim complete
 historic pairs; once tool turns begin, context exhaustion fails rather than

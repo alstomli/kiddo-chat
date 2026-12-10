@@ -4,6 +4,8 @@ status: accepted
 
 # INT4 W4A16 (RedHat) for the 4-bit profile on an RTX PRO 4500
 
+Superseded by [ADR 0011](0011-serve-one-model-and-remove-the-bf16-profile.md).
+
 The `bf16` profile needs an RTX PRO 6000 (96 GB), which costs more credits than this learning project can sustain. We are adding a `4bit` profile on a single RTX PRO 4500 (32 GB, Blackwell SM120) using `RedHatAI/Qwen3.8-27B-INT4` pinned to a revision. It is GPTQ with AWQ smoothing, W4A16, and keeps the vision tower in BF16. The `4bit` profile uses an FP8 KV cache and has no adapter. Answer quality on hard questions is explicitly not a goal; the BF16 Pod is stopped, not deleted, and remains the fallback.
 
 ## Considered Options

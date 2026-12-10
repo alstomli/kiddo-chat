@@ -50,7 +50,7 @@ async function checkBrowser(bypassCSP) {
   page.setDefaultTimeout(20_000);
   const requests = [], errors = [], statuses = [];
   page.on('response', response => {
-    if (response.url().includes('/api/status?')) void response.json().then(status => statuses.push(status)).catch(() => {});
+    if (new URL(response.url()).pathname === '/api/status') void response.json().then(status => statuses.push(status)).catch(() => {});
   });
   page.on('request', request => {
     if (request.url().includes('assistant-image-probe')) requests.push(request.url());
@@ -81,7 +81,7 @@ async function checkBrowser(bypassCSP) {
     assert.equal(await page.locator('img[src="/google-g.png"]').evaluate(async img => { await img.decode(); return img.naturalWidth > 0; }), true);
     auth.setNextIdentity('test@example.com');
     await page.getByRole('button', { name: 'Continue with Google', exact: true }).click();
-    await waitFor(() => statuses.some(status => status.model === 'bf16' && status.ready), 'hydrated model capabilities');
+    await waitFor(() => statuses.some(status => status.model === '4bit' && status.ready), 'hydrated model capabilities');
     assert.equal(await page.getByRole('combobox', { name: 'Model', exact: true }).count(), 0);
     await page.locator('button[aria-label="Attach image"]:not(:disabled)').waitFor();
     await page.locator('input[type=file]').setInputFiles({ name: 'fixture.png', mimeType: 'image/png', buffer: imageBytes });
@@ -147,7 +147,7 @@ async function checkBrowser(bypassCSP) {
       console.log('PASS: CSP independently rejects an external image (img-src violation and CSP request failure)');
     }
   } catch (error) {
-    console.error('Browser state:', JSON.stringify({ statuses, model: 'bf16',
+    console.error('Browser state:', JSON.stringify({ statuses, model: '4bit',
       imageHelp: await page.locator('#image-input-help').textContent().catch(() => null), errors }));
     throw error;
   } finally { await context.close(); }
@@ -160,7 +160,7 @@ try {
   gateway = createServer(async (req, res) => {
     if (req.url === '/health') {
       res.setHeader('Content-Type', 'application/json');
-      return res.end(JSON.stringify({ ready: true, model: 'qwen-bf16', settingsVersion: 1, accountQuotaVersion: 1, accountQuotasEnforced: true, limits,
+      return res.end(JSON.stringify({ ready: true, model: 'qwen-4bit', settingsVersion: 1, accountQuotaVersion: 1, accountQuotasEnforced: true, limits,
         imageInputVersion: 1, imageInput: { maxBytes: 262144, maxDimension: 2048, mimeTypes: ['image/png', 'image/jpeg', 'image/webp'] } }));
     }
     assert.equal(req.url, '/v1/chat/completions');
@@ -174,8 +174,8 @@ try {
     cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env,
       NODE_ENV: 'development', NEXT_TELEMETRY_DISABLED: '1', CHAT_TEST_DIST_DIR: '.next-integration',
       NEXT_PUBLIC_SUPABASE_URL: auth.url, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'fixture-public-key',
-      RUNPOD_BF16_CHAT_URL: 'http://127.0.0.1:18003',
-      RUNPOD_BF16_CHAT_TOKEN: 'local-fixture-token-' + 'x'.repeat(40), CHAT_PREVIEW_MODE: 'false' },
+      RUNPOD_4BIT_CHAT_URL: 'http://127.0.0.1:18003',
+      RUNPOD_4BIT_CHAT_TOKEN: 'local-fixture-token-' + 'x'.repeat(40), CHAT_PREVIEW_MODE: 'false' },
   });
   app.stdout.on('data', chunk => logs += chunk); app.stderr.on('data', chunk => logs += chunk);
   await waitFor(async () => (await fetch(base, { signal: AbortSignal.timeout(5000) })).ok, 'local app startup');

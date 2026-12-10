@@ -1,184 +1,167 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cookieHeader, issueSession, authResponse } from "./auth-fixture";
+import { adminIds, authResponse, cookieHeader, issueSession } from "./auth-fixture";
 import { POST } from "../src/app/api/chat/route";
 import { GET } from "../src/app/api/status/route";
-import { MODELS } from "../src/lib/models";
-import { modelStatusRequests, type Connection } from "../src/lib/model-status";
-import { DEFAULT_SETTINGS, SETTINGS_MAX, fitSettings, fitMessages, jsonBytes, parseModelSettings } from "../src/lib/chat-settings";
-import { parseConversations } from "../src/lib/storage";
-import { buildInvalidRecord } from "../src/lib/shared/invalid-record";
-import { diagnosticValues, type DiagnosticRecord } from "../src/lib/diagnostics";
+import { MODEL } from "../src/lib/models";
+import { DEFAULT_SETTINGS, SETTINGS_MAX } from "../src/lib/chat-settings";
+import { DIAGNOSTICS_HEADER } from "../src/lib/diagnostics";
 
-test("BF16 routes to its own gateway with verified alias and credentials, never client destinations or fallback", async () => {
-  const saved = { ...process.env }; const fetcher = globalThis.fetch;
-  try {
-    Object.assign(process.env, { NODE_ENV: "production", CHAT_PASSWORD: "test", SESSION_SECRET: "s".repeat(48),
-      RUNPOD_BF16_CHAT_URL: "https://bf.example", RUNPOD_BF16_CHAT_TOKEN: "b".repeat(48), CHAT_PREVIEW_MODE: "false" });
-    const calls: { url: string; token: string | null; body: Record<string, unknown> | null }[] = [];
-    let wrongAlias = false;
-    globalThis.fetch = async (input, init) => {
-      const auth = authResponse(input, init); if (auth) return auth;
-      const url = String(input); assert.ok(url.startsWith("https://bf.example/"));
-      calls.push({ url, token: new Headers(init?.headers).get("Authorization"), body: init?.body ? JSON.parse(String(init.body)) : null });
-      if (url.endsWith("/health")) return Response.json({ ready: true, model: !wrongAlias ? "qwen-bf16" : "qwen", settingsVersion: 1, accountQuotaVersion: 1, accountQuotasEnforced: true,
-        limits: { ...SETTINGS_MAX, contextTokens: 40960 }, diagnosticsVersion: 0,
-        adapterToggleVersion: 1, adapterToggleAvailable: true });
-      return new Response(`data: {"choices":[{"delta":{"content":"BF16 fixture"}}]}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream", "X-Chat-Adapter-Enabled": "false" } });
-    };
-    const headers = { Origin: "https://chat.example", Cookie: cookieHeader(issueSession()).split(";")[0], "Content-Type": "application/json" };
-    const request = (model?: unknown, extra = {}) => new Request("https://chat.example/api/chat", { method: "POST", headers,
-      body: JSON.stringify({ ...(model === undefined ? {} : { model }), messages: [{ role: "user", content: "hello" }], settings: DEFAULT_SETTINGS, ...extra }) });
-    for (const [model, label, origin, token] of [["bf16", "BF16 fixture", "https://bf.example", "b"]] as const) {
-      const response = await POST(request(model, { base: "https://attacker.example", token: "never use" }));
-      assert.equal(response.status, 200); assert.match(await response.text(), new RegExp(label));
-      const sent = calls.at(-1)!;
-      assert.equal(sent.url, origin + "/v1/chat/completions"); assert.equal(sent.token, "Bearer " + token.repeat(48));
-      assert.equal(sent.body?.model, undefined); assert.equal(sent.body?.base, undefined); assert.equal(sent.body?.token, undefined);
-    }
-    assert.deepEqual(MODELS.map(m => [m.id, m.label, m.alias]), [["4bit", "Qwen3.8-27B-4bit", "qwen-4bit"], ["bf16", "Qwen3.8-27B-bf16", "qwen-bf16"]]);
-    const status = await (await GET(new Request("https://chat.example/api/status?model=bf16", { headers }))).json();
-    assert.equal(status.model, "bf16"); assert.equal(status.ready, true); assert.equal(status.limits.contextTokens, 40960);
-    assert.equal(status.diagnosticsAvailable, false); assert.equal(status.token, undefined); assert.equal(status.base, undefined);
-    let before = calls.length;
-    for (const invalid of ["other", "qwen-4bit", "https://bf.example", null, 4, {}]) assert.equal((await POST(request(invalid))).status, 400);
-    for (const invalid of ["other", "qwen-4bit"]) assert.equal((await GET(new Request(`https://chat.example/api/status?model=${invalid}`, { headers }))).status, 400);
-    assert.equal(calls.length, before);
-    wrongAlias = true;
-    const mismatch = await (await GET(new Request("https://chat.example/api/status?model=bf16", { headers }))).json();
-    assert.equal(mismatch.ready, false);
-    before = calls.filter(c => c.body).length;
-    assert.notEqual((await POST(request("bf16"))).status, 200);
-    assert.equal(calls.filter(c => c.body).length, before);
-    delete process.env.RUNPOD_BF16_CHAT_TOKEN;
-    before = calls.length;
-    assert.equal((await POST(request("bf16"))).status, 503);
-    assert.equal(calls.length, before);
-  } finally {
-    globalThis.fetch = fetcher;
-    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
-    Object.assign(process.env, saved);
-  }
-});
+const RELOAD = /reload the page/i;
+const requestId = "c".repeat(32);
+const summary = { version: 1, requestId, model: "qwen-4bit", inputTokensBefore: 10, inputTokensAfter: 10, lastCountedInputTokens: 10, outputBudget: 7680, safetyReserve: 32, contextBudget: 40960, gatewayTrimmedMessages: 0, reuseCachedPrefixes: true };
+const todayHealth = { ready: true, model: "qwen-4bit", settingsVersion: 1, accountQuotaVersion: 1, accountQuotasEnforced: true,
+  limits: SETTINGS_MAX, diagnosticsVersion: 1, adapterToggleVersion: 1, adapterToggleAvailable: false,
+  webSearchVersion: 1, webSearchAvailable: true, webSearch: { models: [{ model: "qwen-4bit", useAdapter: false, available: true, reason: "ready" }] } };
+const { adapterToggleVersion: _version, adapterToggleAvailable: _available, ...withoutAdapterFields } = todayHealth;
+const newHealth = { ...withoutAdapterFields, webSearch: { models: [{ model: "qwen-4bit", available: true, reason: "ready" }] } };
 
-test("4bit reaches its own gateway with its own token and alias; unreachable BF16 reports unavailable", async () => {
+function traceFrames(effective: Record<string, unknown>) {
+  const entry = { phase: "Chat", kind: "request", payload: { sent: { model: "qwen-4bit", messages: [{ role: "user", content: "hello" }], max_tokens: 7680, temperature: 0.7, stream: true }, effective } };
+  return `event: chat-trace\ndata: ${JSON.stringify({ version: 1, requestId, sequence: 1, record: 1, data: JSON.stringify(entry), last: true })}\n\n`
+    + `event: chat-trace-end\ndata: ${JSON.stringify({ version: 1, requestId, sequence: 2, records: 1, complete: true, reason: "completed" })}\n\n`;
+}
+
+type GatewayCall = { url: string; body: Record<string, unknown> | null; token: string | null };
+type Gateway = { health: Record<string, unknown>; trace: string; calls: GatewayCall[] };
+async function withGateway(run: (gateway: Gateway) => Promise<void>) {
   const saved = { ...process.env }; const fetcher = globalThis.fetch;
+  const gateway: Gateway = { health: { ...todayHealth }, trace: "", calls: [] };
   try {
-    Object.assign(process.env, { NODE_ENV: "production", CHAT_PASSWORD: "test", SESSION_SECRET: "s".repeat(48), CHAT_PREVIEW_MODE: "false",
-      RUNPOD_4BIT_CHAT_URL: "https://four.example", RUNPOD_4BIT_CHAT_TOKEN: "f".repeat(48),
-      RUNPOD_BF16_CHAT_URL: "https://bf.example", RUNPOD_BF16_CHAT_TOKEN: "b".repeat(48) });
-    const calls: { url: string; token: string | null; body: Record<string, unknown> | null }[] = [];
-    let alias = "qwen-4bit";
+    Object.assign(process.env, { NODE_ENV: "production", CHAT_PREVIEW_MODE: "false", CHAT_DIAGNOSTICS_ENABLED: "true",
+      RUNPOD_4BIT_CHAT_URL: "https://four.example", RUNPOD_4BIT_CHAT_TOKEN: "f".repeat(48) });
     globalThis.fetch = async (input, init) => {
-      const auth = authResponse(input, init); if (auth) return auth;
-      const url = String(input);
-      if (url.startsWith("https://bf.example/")) throw new TypeError("fetch failed");
-      assert.ok(url.startsWith("https://four.example/"));
+      const auth = authResponse(input, init, { userId: adminIds[0] }); if (auth) return auth;
+      const url = String(input); assert.ok(url.startsWith("https://four.example/"), `unexpected destination ${url}`);
       const body = init?.body ? JSON.parse(String(init.body)) : null;
-      calls.push({ url, token: new Headers(init?.headers).get("Authorization"), body });
-      if (url.endsWith("/health")) return Response.json({ ready: true, model: alias, settingsVersion: 1, accountQuotaVersion: 1, accountQuotasEnforced: true,
-        limits: { ...SETTINGS_MAX, contextTokens: 40960 }, diagnosticsVersion: 0, adapterToggleVersion: 1, adapterToggleAvailable: false,
-        imageInputVersion: 1, imageInput: { maxBytes: 262144, maxDimension: 2048, mimeTypes: ["image/png"] } });
-      return new Response(`data: {"choices":[{"delta":{"content":"4bit fixture"}}]}
-
-data: [DONE]
-
-`, { headers: { "Content-Type": "text/event-stream", ...(body?.image ? { "X-Chat-Image-Accepted": "true" } : {}) } });
+      gateway.calls.push({ url, body, token: new Headers(init?.headers).get("Authorization") });
+      if (url.endsWith("/health")) return Response.json(gateway.health);
+      const web = body?.webSearch ? 'event: web-complete\ndata: {"version":1,"runId":"run","sequence":1,"outcome":"completed"}\n\n' : "";
+      return new Response(`${gateway.trace}${web}data: {"choices":[{"delta":{"content":"4bit fixture"}}]}\n\ndata: [DONE]\n\n`, { headers: {
+        "Content-Type": "text/event-stream", ...(body?.webSearch ? { "X-Chat-Web-Search": "1" } : {}),
+        ...(gateway.trace ? { [DIAGNOSTICS_HEADER]: JSON.stringify(summary) } : {}) } });
     };
-    const headers = { Origin: "https://chat.example", Cookie: cookieHeader(issueSession()).split(";")[0], "Content-Type": "application/json" };
-    for (const model of [undefined, "4bit"]) {
-      const response = await POST(new Request("https://chat.example/api/chat", { method: "POST", headers,
-        body: JSON.stringify({ ...(model ? { model } : {}), messages: [{ role: "user", content: "hello" }], settings: DEFAULT_SETTINGS }) }));
-      assert.equal(response.status, 200); assert.match(await response.text(), /4bit fixture/);
-      assert.equal(calls.at(-1)!.url, "https://four.example/v1/chat/completions"); assert.equal(calls.at(-1)!.token, "Bearer " + "f".repeat(48));
-    }
-    const status = await (await GET(new Request("https://chat.example/api/status?model=4bit", { headers }))).json();
-    assert.equal(status.model, "4bit"); assert.equal(status.ready, true); assert.equal(status.adapterToggleAvailable, false); assert.ok(status.imageInput);
-    assert.equal((await (await GET(new Request("https://chat.example/api/status", { headers }))).json()).model, "4bit");
-    const bf16 = await (await GET(new Request("https://chat.example/api/status?model=bf16", { headers }))).json();
-    assert.equal(bf16.model, "bf16"); assert.equal(bf16.ready, false);
-    const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jgZkAAAAASUVORK5CYII=";
-    const withImage = await POST(new Request("https://chat.example/api/chat", { method: "POST", headers,
-      body: JSON.stringify({ model: "4bit", messages: [{ role: "user", content: "Describe this." }], settings: DEFAULT_SETTINGS, image }) }));
-    assert.equal(withImage.status, 200); assert.match(await withImage.text(), /4bit fixture/); assert.equal(calls.at(-1)!.body?.image, image); assert.equal(calls.at(-1)!.body?.useAdapter, undefined);
-    alias = "qwen-bf16";
-    assert.equal((await (await GET(new Request("https://chat.example/api/status?model=4bit", { headers }))).json()).ready, false);
+    await run(gateway);
   } finally {
     globalThis.fetch = fetcher;
     for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
     Object.assign(process.env, saved);
   }
+}
+const headers = () => ({ Origin: "https://chat.example", Cookie: cookieHeader(issueSession(adminIds[0])).split(";")[0], "Content-Type": "application/json" });
+const chat = (extra: Record<string, unknown> = {}, extraHeaders: Record<string, string> = {}) => POST(new Request("https://chat.example/api/chat", { method: "POST",
+  headers: { ...headers(), ...extraHeaders }, body: JSON.stringify({ messages: [{ role: "user", content: "hello" }], settings: DEFAULT_SETTINGS, ...extra }) }));
+const status = async (query = "") => (await GET(new Request(`https://chat.example/api/status${query}`, { headers: headers() }))).json();
+
+test("the Chat app knows one model, the 4-bit base behind the qwen-4bit alias", () => {
+  assert.deepEqual([MODEL.id, MODEL.label, MODEL.alias], ["4bit", "Qwen3.8-27B-4bit", "qwen-4bit"]);
 });
 
-test("cancelling a selected model stream aborts only its chosen upstream", async () => {
-  const saved = { ...process.env }; const fetcher = globalThis.fetch;
-  try {
-    Object.assign(process.env, { NODE_ENV: "production", CHAT_PASSWORD: "test", SESSION_SECRET: "s".repeat(48),
-      RUNPOD_BF16_CHAT_URL: "https://bf.example", RUNPOD_BF16_CHAT_TOKEN: "b".repeat(48) });
+test("a stale tab naming an adapter choice or another model is asked to reload, and nothing reaches the gateway", async () => {
+  await withGateway(async gateway => {
+    for (const stale of [{ useAdapter: true }, { useAdapter: false }, { useAdapter: null }, { model: "bf16" }, { model: "bf16", useAdapter: false },
+      { model: "qwen-4bit" }, { model: null }, { model: 4 }, { model: "4bit", useAdapter: false }]) {
+      const response = await chat(stale);
+      assert.equal(response.status, 400, JSON.stringify(stale));
+      assert.match((await response.json()).error, RELOAD);
+    }
+    assert.equal(gateway.calls.length, 0, "a refused request must not reach the gateway");
+  });
+});
+
+test("a model of 4bit from an older tab is accepted and ignored; no model or useAdapter is forwarded", async () => {
+  await withGateway(async gateway => {
+    for (const extra of [{}, { model: "4bit" }]) {
+      const response = await chat({ ...extra, base: "https://attacker.example", token: "never use" });
+      assert.equal(response.status, 200); assert.match(await response.text(), /4bit fixture/);
+      const sent = gateway.calls.at(-1)!;
+      assert.equal(sent.url, "https://four.example/v1/chat/completions"); assert.equal(sent.token, "Bearer " + "f".repeat(48));
+      for (const key of ["model", "useAdapter", "base", "token"]) assert.equal(Object.hasOwn(sent.body ?? {}, key), false, `${key} must not be forwarded`);
+    }
+  });
+});
+
+test("gateway health is accepted with and without the old adapter fields, so the Chat app can ship first", async () => {
+  await withGateway(async gateway => {
+    for (const health of [todayHealth, newHealth]) {
+      gateway.health = health;
+      const body = await status();
+      assert.equal(body.ready, true);
+      assert.equal(body.webSearchModel?.available, true, "web search stays on for the 4-bit base");
+      assert.equal(Object.hasOwn(body, "adapterToggleAvailable"), false);
+      const response = await chat();
+      assert.equal(response.status, 200); await response.text();
+      assert.deepEqual(gateway.calls.at(-1)!.body?.webSearch, { version: 1, mode: "auto" });
+    }
+  });
+});
+
+test("an adapter-only web search entry does not turn on web search for the base", async () => {
+  await withGateway(async gateway => {
+    gateway.health = { ...todayHealth, webSearch: { models: [{ model: "qwen-4bit", useAdapter: true, available: true }] } };
+    const response = await chat();
+    assert.equal(response.status, 200); await response.text();
+    assert.equal(gateway.calls.at(-1)!.body?.webSearch, undefined);
+  });
+});
+
+test("request traces are accepted with and without effective.useAdapter", async () => {
+  await withGateway(async gateway => {
+    for (const effective of [{ useAdapter: false, settings: { outputTokens: 7680 }, reuseCachedPrefixes: true }, { settings: { outputTokens: 7680 }, reuseCachedPrefixes: true }]) {
+      gateway.trace = traceFrames(effective);
+      const response = await chat({}, { [DIAGNOSTICS_HEADER]: "1" });
+      assert.equal(response.status, 200);
+      const text = await response.text();
+      assert.match(text, /chat-trace-end/); assert.match(text, /4bit fixture/);
+    }
+    gateway.trace = traceFrames({ useAdapter: "no", settings: {}, reuseCachedPrefixes: true });
+    const response = await chat({}, { [DIAGNOSTICS_HEADER]: "1" });
+    await assert.rejects(response.text(), "a malformed adapter field still fails trace validation");
+  });
+});
+
+test("the status route takes no model parameter and still requires the qwen-4bit alias", async () => {
+  await withGateway(async gateway => {
+    gateway.health = newHealth;
+    for (const query of ["", "?model=bf16", "?model=other"]) {
+      const body = await status(query);
+      assert.equal(body.ready, true, query); assert.equal(body.model, "4bit");
+    }
+    for (const alias of ["qwen-bf16", "qwen", undefined]) {
+      gateway.health = { ...newHealth, model: alias };
+      assert.equal((await status()).ready, false);
+      const before = gateway.calls.filter(call => call.body).length;
+      assert.notEqual((await chat()).status, 200);
+      assert.equal(gateway.calls.filter(call => call.body).length, before, "an unverified alias must not receive the chat");
+    }
+  });
+});
+
+test("only the RUNPOD_4BIT_CHAT settings connect the gateway", async () => {
+  await withGateway(async gateway => {
+    delete process.env.RUNPOD_4BIT_CHAT_TOKEN;
+    Object.assign(process.env, { RUNPOD_BF16_CHAT_URL: "https://four.example", RUNPOD_BF16_CHAT_TOKEN: "b".repeat(48) });
+    assert.equal((await chat()).status, 503);
+    assert.equal((await status()).mode, "unconfigured");
+    assert.equal(gateway.calls.length, 0);
+  });
+});
+
+test("cancelling a reply aborts its upstream", async () => {
+  await withGateway(async gateway => {
+    gateway.health = { ...newHealth, webSearchAvailable: false, webSearch: undefined };
     let upstreamSignal: AbortSignal | null | undefined; let cancelled = false;
+    const fixture = globalThis.fetch;
     globalThis.fetch = async (input, init) => {
-      const auth = authResponse(input, init); if (auth) return auth;
-      assert.ok(String(input).startsWith("https://bf.example/"));
-      if (String(input).endsWith("/health")) return Response.json({ ready: true, model: "qwen-bf16", settingsVersion: 1, accountQuotaVersion: 1, accountQuotasEnforced: true, limits: SETTINGS_MAX, adapterToggleVersion: 1, adapterToggleAvailable: true });
-      upstreamSignal = init?.signal;
-      return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')); }, cancel() { cancelled = true; } }), { headers: { "X-Chat-Adapter-Enabled": "false" } });
+      if (String(input).endsWith("/v1/chat/completions")) {
+        upstreamSignal = init?.signal;
+        return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')); }, cancel() { cancelled = true; } }));
+      }
+      return fixture(input, init);
     };
-    const headers = { Origin: "https://chat.example", Cookie: cookieHeader(issueSession()).split(";")[0], "Content-Type": "application/json" };
-    const response = await POST(new Request("https://chat.example/api/chat", { method: "POST", headers,
-      body: JSON.stringify({ model: "bf16", messages: [{ role: "user", content: "hello" }], settings: DEFAULT_SETTINGS }) }));
+    const response = await chat();
     assert.equal(response.status, 200);
     const reader = response.body!.getReader(); await reader.read(); await reader.cancel();
     assert.equal(upstreamSignal?.aborted, true); assert.equal(cancelled, true);
-  } finally {
-    globalThis.fetch = fetcher;
-    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
-    Object.assign(process.env, saved);
-  }
-});
-
-test("both models keep their own preferences; untagged history stays BF16; unknown models stay out of history", () => {
-  const preferences = parseModelSettings(null);
-  assert.deepEqual(preferences, { "4bit": DEFAULT_SETTINGS, bf16: DEFAULT_SETTINGS });
-  assert.equal(preferences.bf16.outputTokens, 7680); assert.equal(preferences.bf16.safetyTokens, 32);
-  const saved = parseModelSettings(JSON.stringify({ bf16: { ...DEFAULT_SETTINGS, outputTokens: 256 }, "4bit": { ...DEFAULT_SETTINGS, outputTokens: 128 }, other: {} }));
-  assert.deepEqual(Object.keys(saved).sort(), ["4bit", "bf16"]); assert.equal(saved.bf16.outputTokens, 256); assert.equal(saved["4bit"].outputTokens, 128);
-  assert.deepEqual(parseModelSettings(JSON.stringify({ "4bit": { ...DEFAULT_SETTINGS, outputTokens: 128 } })).bf16, DEFAULT_SETTINGS);
-  const smaller = fitSettings(DEFAULT_SETTINGS, { ...SETTINGS_MAX, contextTokens: 4096 });
-  assert.ok(smaller.contextTokens - smaller.outputTokens - smaller.safetyTokens >= 1000);
-  const largeReserve = fitSettings({ ...DEFAULT_SETTINGS, safetyTokens: 4096 }, { ...SETTINGS_MAX, contextTokens: 4096 });
-  assert.ok(largeReserve.contextTokens - largeReserve.outputTokens - largeReserve.safetyTokens >= 1000);
-  const legacy = { id: "1", title: "legacy", updatedAt: 1, messages: [{ id: "a", role: "assistant", content: "old answer" }] };
-  const chats = parseConversations(JSON.stringify([legacy]));
-  assert.equal(chats[0].model, "bf16"); assert.equal(chats[0].messages[0].model, "bf16");
-  for (const model of ["awq", "unknown", null]) {
-    assert.deepEqual(parseConversations(JSON.stringify([{ ...legacy, model }])), []);
-    assert.deepEqual(parseConversations(JSON.stringify([{ ...legacy, model: "bf16", messages: [{ ...legacy.messages[0], model }] }])), []);
-  }
-  const record = buildInvalidRecord<DiagnosticRecord>({ selectedModel: "bf16", settings: DEFAULT_SETTINGS, gateway: null, usage: null });
-  assert.equal(diagnosticValues(record).selected_model, "Qwen3.8-27B-bf16");
-});
-
-test("request fitting includes the BF16 model ID in its byte budget", () => {
-  const settings = { ...DEFAULT_SETTINGS, requestBytes: 1024 };
-  const messages = [{ role: "user", content: "" }];
-  const overhead = jsonBytes({ messages, max_tokens: settings.outputTokens, temperature: 0.7, settings, stream: true });
-  messages[0].content = "x".repeat(1024 - overhead);
-  assert.throws(() => fitMessages(messages, settings, 0.7, "bf16"), /byte limit/);
-  messages[0].content = messages[0].content.slice(0, -30);
-  assert.deepEqual(fitMessages(messages, settings, 0.7, "bf16"), messages);
-});
-
-test("disposed or superseded status requests cannot overwrite selection, limits or readiness", async () => {
-  const replies: ((response: Response) => void)[] = []; const received: Connection[] = [];
-  const fetcher: typeof fetch = () => new Promise<Response>(resolve => replies.push(resolve));
-  const old = modelStatusRequests("bf16", status => received.push(status), () => {}, fetcher);
-  const first = old.refresh(); old.dispose();
-  const current = modelStatusRequests("bf16", status => received.push(status), () => {}, fetcher);
-  const second = current.refresh(); const third = current.refresh();
-  replies[2](Response.json({ model: "bf16", mode: "live", ready: true, limits: SETTINGS_MAX, diagnosticsAvailable: true })); await third;
-  replies[1](Response.json({ model: "bf16", mode: "live", ready: false })); await second;
-  replies[0](Response.json({ model: "bf16", mode: "live", ready: false, limits: { ...SETTINGS_MAX, contextTokens: 4096 }, diagnosticsAvailable: false })); await first;
-  assert.equal(received.length, 1); assert.equal(received[0].model, "bf16"); assert.equal(received[0].ready, true);
-  assert.equal(received[0].limits?.contextTokens, 40960); assert.equal(received[0].diagnosticsAvailable, true);
-  current.dispose();
+  });
 });

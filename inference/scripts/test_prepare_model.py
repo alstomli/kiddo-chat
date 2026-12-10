@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -13,16 +14,46 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 
+PINNED_4BIT = '71dface38d4cbfa34121f1d446d4a0fa1025f13c'
+
+
+def safetensors(tensors):
+    """A tiny safetensors file holding the given {name: dtype} tensors."""
+    header = {name: {'dtype': dtype, 'shape': [1], 'data_offsets': [0, 4]}
+              for name, dtype in tensors.items()}
+    raw = json.dumps(header).encode()
+    return struct.pack('<Q', len(raw)) + raw + b'\0' * 4
+
+
+def int4_config(**weights):
+    """config.json of the reviewed RedHat checkpoint: compressed-tensors W4A16."""
+    group = {'targets': ['Linear'],
+             'weights': {'num_bits': 4, 'type': 'int', 'symmetric': True,
+                         'group_size': 128, 'strategy': 'group', 'actorder': 'static',
+                         **weights},
+             'input_activations': None, 'output_activations': None}
+    return {'architectures': ['Qwen3_5ForConditionalGeneration'],
+            'quantization_config': {
+                'quant_method': 'compressed-tensors', 'format': 'pack-quantized',
+                'quantization_status': 'compressed', 'config_groups': {'group_0': group},
+                'ignore': ['lm_head', 'model.visual.blocks.0.attn.qkv'],
+                'kv_cache_scheme': {'num_bits': 8, 'type': 'float', 'strategy': 'tensor'}}}
+
+
+INT4_TENSORS = {'model.language_model.layers.0.mlp.down_proj.weight_packed': 'I32',
+                'model.language_model.layers.0.mlp.down_proj.weight_scale': 'BF16',
+                'model.language_model.embed_tokens.weight': 'BF16',
+                'model.visual.blocks.0.attn.qkv.weight': 'BF16'}
+
+
 class StagingTests(unittest.TestCase):
-    def run_case(self, scenario):
-        header = json.dumps({'weight': {'dtype': 'BF16', 'shape': [1],
-                                       'data_offsets': [0, 2]}}).encode()
-        weight = struct.pack('<Q', len(header)) + header + b'\0\0'
+    def run_case(self, scenario, environment=None):
+        weight = safetensors(INT4_TENSORS)
         parent = Path.cwd().resolve()
         with tempfile.TemporaryDirectory(prefix='qwen-stage-check-', dir=parent) as temporary:
             root = Path(temporary).resolve()
             self.assertTrue(root.is_relative_to(parent))
-            data = {'config.json': b'{"text_config":{"dtype":"bfloat16"}}',
+            data = {'config.json': json.dumps(int4_config()).encode(),
                     'model-00001.safetensors': weight}
             if scenario == 'unsafe_path':
                 data['../escape.safetensors'] = weight
@@ -34,10 +65,10 @@ class StagingTests(unittest.TestCase):
                     rfilename=name, size=len(value), lfs=types.SimpleNamespace(
                         sha256=hashlib.sha256(value).hexdigest()))
                     for name, value in data.items()]
-                return types.SimpleNamespace(sha='a' * 40, siblings=siblings)
+                return types.SimpleNamespace(sha=PINNED_4BIT, siblings=siblings)
 
             def download(model_id, filename, revision, local_dir):
-                downloads.append(filename)
+                downloads.append((model_id, filename))
                 target = Path(local_dir) / filename
                 target.parent.mkdir(parents=True, exist_ok=True)
                 value = data[filename]
@@ -54,29 +85,38 @@ class StagingTests(unittest.TestCase):
                     'prepare_model_check', Path(__file__).with_name('prepare_model.py'))
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)
-            module.ROOT = root / 'volume'
-            module.STAGING = root / 'local'
-            module.MODEL = module.ROOT / 'model'
-            module.MANIFEST = module.ROOT / 'model-manifest.json'
-            module.ROOT.mkdir()
-            (module.ROOT / 'config.json').write_text('{"model_id":"Qwen/Qwen3.8-27B"}')
-            with redirect_stdout(io.StringIO()):
+            volume, other = root / 'volume', root / 'qwen-bf16'
+            volume.mkdir()
+            other.mkdir()
+            manifest = volume / 'model-manifest.json'
+            module.STAGING_OVERRIDE = root / 'local'
+            (volume / 'config.json').write_text('{"model_id":"RedHatAI/Qwen3.8-27B-INT4"}')
+            settings = {'QWEN_4BIT_ROOT': str(volume), 'BF16_ROOT': str(other), **(environment or {})}
+            with redirect_stdout(io.StringIO()), patch.dict(os.environ, settings, clear=True):
                 if scenario == 'resume':
                     module.main()
-                    state = json.loads(module.MANIFEST.read_text())
+                    state = json.loads(manifest.read_text())
                     self.assertTrue(state['complete'])
-                    self.assertEqual(state['tensor_dtypes'], {'BF16': 1})
+                    self.assertEqual(state['model_id'], 'RedHatAI/Qwen3.8-27B-INT4')
+                    self.assertEqual(state['quantization'], 'compressed-tensors W4A16')
                     module.main()
                     self.assertEqual(len(downloads), 2)
-                    self.assertEqual(revisions, ['main', 'a' * 40])
+                    self.assertEqual({model for model, _ in downloads}, {'RedHatAI/Qwen3.8-27B-INT4'})
+                    self.assertEqual(revisions, [PINNED_4BIT, PINNED_4BIT])
+                    self.assertEqual(list(other.iterdir()), [], 'Nothing is staged for another model')
                 else:
                     with self.assertRaisesRegex(ValueError, 'checksum mismatch|Unsafe checkpoint'):
                         module.main()
-                    self.assertFalse(json.loads(module.MANIFEST.read_text())['complete'])
+                    self.assertFalse(json.loads(manifest.read_text())['complete'])
                     self.assertFalse((root / 'escape.safetensors').exists())
 
     def test_reuses_completed_files_and_pins_revision(self):
         self.run_case('resume')
+
+    def test_stages_the_4bit_base_whatever_model_profile_says(self):
+        for profile in ('4bit', 'bf16', 'unknown', ''):
+            with self.subTest(profile=profile):
+                self.run_case('resume', {'MODEL_PROFILE': profile})
 
     def test_rejects_corrupt_checkpoint(self):
         self.run_case('checksum_failure')
@@ -163,61 +203,9 @@ class ProfileStagingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'requires the fake checkpoint'):
             self.stage(self.profile(model_id='example/other'))
 
-    def test_unpinned_profile_still_requires_the_volume_config(self):
-        (self.root / 'config.json').unlink()
-        with self.assertRaisesRegex(ValueError, 'config.json naming the fake checkpoint'):
-            self.stage(self.profile(revision=None))
-        self.assertEqual(self.revisions, [])
-
-    def test_selects_profile_from_environment(self):
-        self.assertIs(self.module.select_profile({}), self.module.PROFILES['bf16'])
-        self.assertIs(self.module.select_profile({'MODEL_PROFILE': 'bf16'}),
-                      self.module.PROFILES['bf16'])
-        with self.assertRaisesRegex(ValueError, 'Unknown model profile'):
-            self.module.select_profile({'MODEL_PROFILE': 'nope'})
-
-    def test_bf16_profile_keeps_current_settings(self):
-        bf16 = self.module.PROFILES['bf16']
-        self.assertEqual((bf16.model_id, bf16.revision, bf16.root_env, bf16.default_root,
-                          bf16.staging),
-                         ('Qwen/Qwen3.8-27B', None, 'BF16_ROOT', Path('/workspace/qwen-bf16'),
-                          Path('/opt/qwen-bf16/download')))
-
-
-PINNED_4BIT = '71dface38d4cbfa34121f1d446d4a0fa1025f13c'
-
-
-def safetensors(tensors):
-    """A tiny safetensors file holding the given {name: dtype} tensors."""
-    header = {name: {'dtype': dtype, 'shape': [1], 'data_offsets': [0, 4]}
-              for name, dtype in tensors.items()}
-    raw = json.dumps(header).encode()
-    return struct.pack('<Q', len(raw)) + raw + b'\0' * 4
-
-
-def int4_config(**weights):
-    """config.json of the reviewed RedHat checkpoint: compressed-tensors W4A16."""
-    group = {'targets': ['Linear'],
-             'weights': {'num_bits': 4, 'type': 'int', 'symmetric': True,
-                         'group_size': 128, 'strategy': 'group', 'actorder': 'static',
-                         **weights},
-             'input_activations': None, 'output_activations': None}
-    return {'architectures': ['Qwen3_5ForConditionalGeneration'],
-            'quantization_config': {
-                'quant_method': 'compressed-tensors', 'format': 'pack-quantized',
-                'quantization_status': 'compressed', 'config_groups': {'group_0': group},
-                'ignore': ['lm_head', 'model.visual.blocks.0.attn.qkv'],
-                'kv_cache_scheme': {'num_bits': 8, 'type': 'float', 'strategy': 'tensor'}}}
-
-
-INT4_TENSORS = {'model.language_model.layers.0.mlp.down_proj.weight_packed': 'I32',
-                'model.language_model.layers.0.mlp.down_proj.weight_scale': 'BF16',
-                'model.language_model.embed_tokens.weight': 'BF16',
-                'model.visual.blocks.0.attn.qkv.weight': 'BF16'}
-
 
 class FourBitStagingTests(unittest.TestCase):
-    """The 4bit profile stages only the reviewed compressed-tensors W4A16 checkpoint."""
+    """The 4-bit base is staged only from the reviewed compressed-tensors W4A16 checkpoint."""
 
     def setUp(self):
         self.hub_sha = PINNED_4BIT
@@ -253,7 +241,7 @@ class FourBitStagingTests(unittest.TestCase):
         self.root = Path(temporary.name).resolve() / 'volume'
         self.root.mkdir()
         (self.root / 'config.json').write_text('{"model_id":"RedHatAI/Qwen3.8-27B-INT4"}')
-        self.profile = self.module.PROFILES['4bit']
+        self.profile = self.module.FOUR_BIT_BASE
 
     def stage(self, profile=None):
         with redirect_stdout(io.StringIO()):
@@ -263,12 +251,11 @@ class FourBitStagingTests(unittest.TestCase):
     def manifest(self):
         return json.loads((self.root / 'model-manifest.json').read_text())
 
-    def test_4bit_profile_pins_the_reviewed_revision_on_its_own_volume(self):
+    def test_4bit_base_pins_the_reviewed_revision_on_its_own_volume(self):
         self.assertEqual((self.profile.model_id, self.profile.revision, self.profile.root_env,
                           self.profile.default_root, self.profile.staging),
                          ('RedHatAI/Qwen3.8-27B-INT4', PINNED_4BIT, 'QWEN_4BIT_ROOT',
                           Path('/workspace/qwen-4bit'), Path('/opt/qwen-4bit/download')))
-        self.assertIs(self.module.select_profile({'MODEL_PROFILE': '4bit'}), self.profile)
 
     def test_stages_w4a16_checkpoint_with_vision_tower_at_the_pin(self):
         state = self.stage()
@@ -303,14 +290,14 @@ class FourBitStagingTests(unittest.TestCase):
         self.assertEqual(self.revisions, [])
 
     def test_refuses_checkpoints_that_are_not_compressed_tensors_w4a16(self):
-        bf16 = {'architectures': ['Qwen3_5ForConditionalGeneration']}
+        unquantized = {'architectures': ['Qwen3_5ForConditionalGeneration']}
         awq = {**int4_config(), 'quantization_config': {'quant_method': 'awq', 'bits': 4}}
         w8 = int4_config(num_bits=8)
         w4a8 = int4_config()
         w4a8['quantization_config']['config_groups']['group_0']['input_activations'] = {
             'num_bits': 8, 'type': 'int'}
-        cases = {'unquantized': (bf16, {'model.visual.blocks.0.weight': 'BF16',
-                                        'model.language_model.layers.0.weight': 'BF16'}),
+        cases = {'unquantized': (unquantized, {'model.visual.blocks.0.weight': 'BF16',
+                                               'model.language_model.layers.0.weight': 'BF16'}),
                  'awq': (awq, INT4_TENSORS), 'eight-bit weights': (w8, INT4_TENSORS),
                  'quantized activations': (w4a8, INT4_TENSORS),
                  'no packed weights': (int4_config(), {'model.visual.blocks.0.weight': 'BF16',

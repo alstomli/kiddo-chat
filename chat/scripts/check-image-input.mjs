@@ -7,7 +7,7 @@ const imageBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAA
 const imageData = 'data:image/png;base64,' + imageBytes.toString('base64');
 const imageHeader = 'X-Chat-Image-Accepted';
 const imagePrompt = 'Describe the attached fixture image.';
-const imageReply = 'Fixture received the image using qwen-bf16-base.';
+const imageReply = 'Fixture received the image using qwen-4bit.';
 
 async function readStream(response) {
   assert.equal(response.status, 200, response.ok ? undefined : await response.text());
@@ -22,15 +22,14 @@ export async function checkImageInput({ base, gateway, token, headers, authFixtu
   const post = (url, body, requestHeaders) => fetch(url, {
     method: 'POST', headers: requestHeaders, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
   });
-  const request = { model: 'bf16', useAdapter: false, messages: [{ role: 'user', content: imagePrompt }], max_tokens: 128 };
+  const request = { messages: [{ role: 'user', content: imagePrompt }], max_tokens: 128 };
   const ask = (body, extraHeaders = {}) => post(base + '/api/chat', body, { ...headers, ...extraHeaders });
 
-  const capabilities = await (await get('/api/status?model=bf16')).json();
+  const capabilities = await (await get('/api/status')).json();
   assert.equal(capabilities.ready, true);
   assert.equal(capabilities.imageInputVersion, 1);
   assert.equal(capabilities.imageInput.maxBytes, 262144);
   assert.equal(capabilities.imageInput.maxDimension, 2048);
-  assert.equal((await get('/api/status?model=other')).status, 400);
   const oldExchange = [{ role: 'user', content: 'An older question.' }, { role: 'assistant', content: 'An older answer.' }];
   const imageResponse = await ask({ ...request, messages: [...oldExchange, ...request.messages], image: imageData }, { 'X-Chat-Diagnostics': '1' });
   const imageEvents = await readStream(imageResponse);
@@ -41,16 +40,15 @@ export async function checkImageInput({ base, gateway, token, headers, authFixtu
   assert.equal(imageEvents.find(event => event.usage)?.usage.prompt_tokens, diagnostic.inputTokensAfter);
   assert.equal(imageEvents.map(event => event.choices?.[0]?.delta?.content ?? '').join(''), imageReply);
 
-  const textResponse = await ask({ ...request, useAdapter: true });
+  const textResponse = await ask(request);
   const textEvents = await readStream(textResponse);
   assert.equal(textResponse.headers.get(imageHeader), null);
-  assert.ok(textEvents.some(event => event.choices?.[0]?.delta?.content === 'Fixture response using qwen-bf16. '));
+  assert.ok(textEvents.some(event => event.choices?.[0]?.delta?.content === 'Fixture response using qwen-4bit. '));
 
   for (const input of [
     { ...request, image: 'https://example.invalid/image.png' },
     { ...request, image: [imageData] },
-    { ...request, model: 'other', useAdapter: undefined, image: imageData },
-    { ...request, useAdapter: true, image: imageData },
+    { ...request, model: 'other', image: imageData },
   ]) {
     const rejected = await ask(input);
     assert.equal(rejected.status, 400);
@@ -62,7 +60,7 @@ export async function checkImageInput({ base, gateway, token, headers, authFixtu
   assert.equal(gatewayRejection.status, 400);
   assert.equal(gatewayRejection.headers.get('X-Chat-Rejection'), 'image_invalid');
   assert.equal(gatewayRejection.headers.get(imageHeader), null);
-  console.log('PASS: BF16 vision capability, multimodal tokenizer/generation parity, SSE confirmation, text-only adapter path, and invalid image rejection');
+  console.log('PASS: 4-bit vision capability, multimodal tokenizer/generation parity, SSE confirmation, text-only path, and invalid image rejection');
 
   if (process.env.CHAT_TEST_PLAYWRIGHT) await checkBrowser(base, authFixture);
 }
@@ -77,22 +75,17 @@ async function checkBrowser(base, authFixture) {
     authFixture.setNextIdentity('test@example.com');
     await page.getByRole('button', { name: 'Continue with Google', exact: true }).click();
     assert.equal(await page.getByRole('combobox', { name: 'Model', exact: true }).count(), 0);
-    assert.equal(await page.getByRole('switch', { name: 'Use trained adapter', exact: true }).count(), 0, 'Adapter toggle remained in the main workspace');
     assert.equal(await page.getByText('Runpod Docs', { exact: true }).count(), 0);
     await page.getByRole('button', { name: /Your workspace/ }).click();
-    const bf16Settings = page.locator('details.model-settings-section').filter({ hasText: 'Qwen3.8-27B-bf16' });
-    await bf16Settings.locator('summary').focus();
+    const settings = page.locator('details.model-settings-section').filter({ hasText: 'Qwen3.8-27B-4bit' });
+    await settings.locator('summary').focus();
     await page.keyboard.press('Enter');
-    const adapter = bf16Settings.getByRole('switch', { name: 'Use trained adapter', exact: true });
-    assert.equal(await adapter.isChecked(), true);
-    await adapter.focus(); await page.keyboard.press('Space');
-    assert.equal(await adapter.isChecked(), false, 'Keyboard did not change the adapter setting');
     if (process.env.CHAT_TEST_SCREENSHOT_DIR) {
       await mkdir(process.env.CHAT_TEST_SCREENSHOT_DIR, { recursive: true });
-      await page.screenshot({ path: join(process.env.CHAT_TEST_SCREENSHOT_DIR, 'qwen-bf16-adapter-settings.png'), fullPage: true });
+      await page.screenshot({ path: join(process.env.CHAT_TEST_SCREENSHOT_DIR, 'qwen-4bit-settings.png'), fullPage: true });
       await page.setViewportSize({ width: 390, height: 844 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
-      await page.screenshot({ path: join(process.env.CHAT_TEST_SCREENSHOT_DIR, 'qwen-bf16-adapter-settings-mobile.png'), fullPage: true });
+      await page.screenshot({ path: join(process.env.CHAT_TEST_SCREENSHOT_DIR, 'qwen-4bit-settings-mobile.png'), fullPage: true });
       await page.setViewportSize({ width: 1280, height: 900 });
     }
     await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
@@ -106,19 +99,12 @@ async function checkBrowser(base, authFixture) {
     const imageRequest = nextChatRequest();
     await send.click();
     const imagePayload = (await imageRequest).postDataJSON();
-    assert.equal(imagePayload.model, 'bf16');
-    assert.equal(imagePayload.useAdapter, false);
-    assert.equal(Object.hasOwn(imagePayload, 'docsMode'), false);
-    assert.equal(Object.hasOwn(imagePayload, 'docsPassages'), false);
+    assert.deepEqual(Object.keys(imagePayload).sort(), ['image', 'max_tokens', 'messages', 'settings', 'temperature'], 'The browser sends no model choice');
     assert.match(imagePayload.image, /^data:image\/(?:jpeg|png|webp);base64,/);
     assert.equal(imagePayload.messages.at(-1).content, imagePrompt);
     await page.getByText(imageReply, { exact: true }).waitFor();
     await send.waitFor();
 
-    await page.getByRole('button', { name: /Your workspace/ }).click();
-    await bf16Settings.locator('summary').click();
-    assert.equal(await adapter.isChecked(), false, 'Settings toggle did not retain the conversation preference');
-    await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
 
     await page.reload();
     await page.getByRole('button', { name: imagePrompt, exact: true }).click();
@@ -135,7 +121,7 @@ async function checkBrowser(base, authFixture) {
     const textPayload = (await textRequest).postDataJSON();
     assert.equal(textPayload.image, undefined);
     assert.ok(textPayload.messages.every(message => typeof message.content === 'string' && !message.content.includes('data:image/')));
-    await page.getByText(/Fixture response using qwen-bf16-base/).waitFor();
+    await page.getByText(/Fixture response using qwen-4bit/).waitFor();
     await send.waitFor();
     await page.route(`${base}/api/chat`, route => route.fulfill({
       contentType: 'text/event-stream',

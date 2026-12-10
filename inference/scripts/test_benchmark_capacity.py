@@ -266,6 +266,11 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 config.validate()
 
+    def test_cli_defaults_target_the_4bit_alias_and_checkpoint(self):
+        args = capacity.parser().parse_args([])
+        self.assertEqual(args.model, "qwen-4bit")
+        self.assertEqual(args.tokenizer, "/workspace/qwen-4bit/model")
+
     def test_cli_accepts_fractional_rates_and_rejects_nonfinite_values(self):
         args = capacity.parser().parse_args(["--arrival-rate", ".75", "--duration", "1.5"])
         self.assertEqual(args.arrival_rate, .75)

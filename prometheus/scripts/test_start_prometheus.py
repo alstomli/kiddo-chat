@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
+RETIRED_POD_ID = 'RUNPOD_' + 'BF' + '16_POD_ID'
 SHELL = shutil.which('sh') or (r'C:\Program Files\Git\bin\sh.exe' if os.name == 'nt' else None)
 
 @unittest.skipUnless(SHELL and Path(SHELL).exists(), 'A POSIX shell is required')
@@ -22,7 +23,7 @@ class StartupTests(unittest.TestCase):
             source = source.replace('/tmp/', root.as_posix() + '/').replace('/bin/prometheus', stub.as_posix())
             env = {key: value for key, value in os.environ.items()
                    if key not in ('RUNPOD_METRICS_TOKEN',
-                                  'RUNPOD_4BIT_POD_ID', 'RUNPOD_BF16_POD_ID',
+                                  'RUNPOD_4BIT_POD_ID', RETIRED_POD_ID,
                                   'FLUX2_METRICS_TARGET', 'FLUX2_METRICS_TOKEN', 'FLUX2_ALERT_RULES')}
             env.update(variables)
             result = subprocess.run([SHELL, '-c', source], env=env, text=True, capture_output=True)
@@ -35,9 +36,9 @@ class StartupTests(unittest.TestCase):
                 self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
             return result, config, mode
 
-    def test_pod_ids_give_one_labelled_target_per_profile_in_the_vllm_job(self):
+    def test_pod_id_gives_one_labelled_target_in_the_vllm_job(self):
         result, config, mode = self.render({'RUNPOD_METRICS_TOKEN': 'x' * 64,
-                                            'RUNPOD_4BIT_POD_ID': 'fourbitpod1', 'RUNPOD_BF16_POD_ID': 'bf16pod2'})
+                                            'RUNPOD_4BIT_POD_ID': 'fourbitpod1'})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(config.count('job_name:'), 1)
         self.assertIn('job_name: vllm', config)
@@ -50,47 +51,34 @@ class StartupTests(unittest.TestCase):
                          '      - targets:\n'
                          '          - "fourbitpod1-8889.proxy.runpod.net"\n'
                          '        labels:\n'
-                         '          profile: "4bit"\n'
-                         '      - targets:\n'
-                         '          - "bf16pod2-8889.proxy.runpod.net"\n'
-                         '        labels:\n'
-                         '          profile: "bf16"\n')
-        # Prometheus keeps its default instance label only if nothing sets or relabels it.
+                         '          profile: "4bit"\n')
         self.assertNotIn('instance', config)
         self.assertNotIn('relabel', config)
         self.assertNotIn('x' * 64, config + result.stdout + result.stderr)
 
-    def test_one_pod_id_scrapes_only_that_profile(self):
-        cases = [
-            ({'RUNPOD_4BIT_POD_ID': 'fourbitpod1'}, 'fourbitpod1', '4bit'),
-            ({'RUNPOD_4BIT_POD_ID': 'fourbitpod1', 'RUNPOD_BF16_POD_ID': ''}, 'fourbitpod1', '4bit'),
-            ({'RUNPOD_BF16_POD_ID': 'bf16pod2'}, 'bf16pod2', 'bf16'),
-            ({'RUNPOD_4BIT_POD_ID': '', 'RUNPOD_BF16_POD_ID': 'bf16pod2'}, 'bf16pod2', 'bf16'),
-        ]
-        for variables, pod, profile in cases:
-            with self.subTest(variables=variables):
-                result, config, _ = self.render({'RUNPOD_METRICS_TOKEN': 'x' * 64, **variables})
+    def test_retired_pod_id_is_ignored_whether_set_empty_or_malformed(self):
+        _, expected, _ = self.render({'RUNPOD_METRICS_TOKEN': 'x' * 64, 'RUNPOD_4BIT_POD_ID': 'fourbitpod1'})
+        for retired in ('', 'otherpod2', 'https://not-a-pod-id', 'POD 1'):
+            with self.subTest(retired=retired):
+                result, config, _ = self.render({'RUNPOD_METRICS_TOKEN': 'x' * 64,
+                                                 'RUNPOD_4BIT_POD_ID': 'fourbitpod1', RETIRED_POD_ID: retired})
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(re.findall(r'- "([^"]+)"', config), [f'{pod}-8889.proxy.runpod.net'])
-                self.assertEqual(re.findall(r'profile: "([^"]+)"', config), [profile])
+                self.assertEqual(config, expected)
+                self.assertEqual(re.findall(r'profile: "([^"]+)"', config), ['4bit'])
 
     def test_malformed_pod_id_fails_before_generating_config(self):
-        for name, other in (('RUNPOD_4BIT_POD_ID', 'RUNPOD_BF16_POD_ID'),
-                            ('RUNPOD_BF16_POD_ID', 'RUNPOD_4BIT_POD_ID')):
-            for pod in ['pod1-8889.proxy.runpod.net', 'https://pod1', 'pod1-8889', 'pod1,pod2', 'POD1',
-                        ' ', ' pod1', 'pod1\n', 'pod1\n  evil: true', 'pod1"', 'pod1;echo unsafe', '*']:
-                for extra in ({}, {other: 'goodpod1'}):
-                    with self.subTest(name=name, pod=pod, extra=extra):
-                        result, config, mode = self.render({'RUNPOD_METRICS_TOKEN': 'x' * 64, name: pod, **extra})
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertEqual(config, '')
-                        self.assertIsNone(mode)
-                        self.assertIn(name, result.stderr)
-                        self.assertNotIn('x' * 64, result.stdout + result.stderr)
+        for pod in ['pod1-8889.proxy.runpod.net', 'https://pod1', 'pod1-8889', 'pod1,pod2', 'POD1',
+                    ' ', ' pod1', 'pod1\n', 'pod1\n  evil: true', 'pod1"', 'pod1;echo unsafe', '*']:
+            with self.subTest(pod=pod):
+                result, config, mode = self.render({'RUNPOD_METRICS_TOKEN': 'x' * 64, 'RUNPOD_4BIT_POD_ID': pod})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(config, '')
+                self.assertIsNone(mode)
+                self.assertIn('RUNPOD_4BIT_POD_ID', result.stderr)
+                self.assertNotIn('x' * 64, result.stdout + result.stderr)
 
-    def test_no_pod_id_fails_before_generating_config(self):
-        empty = {'RUNPOD_4BIT_POD_ID': '', 'RUNPOD_BF16_POD_ID': ''}
-        for variables in ({}, empty):
+    def test_missing_pod_id_fails_before_generating_config(self):
+        for variables in ({}, {'RUNPOD_4BIT_POD_ID': ''}, {RETIRED_POD_ID: 'otherpod2'}):
             with self.subTest(variables=variables):
                 result, config, mode = self.render({'RUNPOD_METRICS_TOKEN': 'x' * 64, **variables})
                 self.assertNotEqual(result.returncode, 0)
@@ -98,7 +86,6 @@ class StartupTests(unittest.TestCase):
                 self.assertIsNone(mode)
                 self.assertIn('RUNPOD_4BIT_POD_ID', result.stderr)
                 self.assertNotIn('x' * 64, result.stdout + result.stderr)
-
     def test_examples_and_tests_name_no_real_pod(self):
         root = Path(__file__).parent.parent
         # Real Pod IDs are 14 lower-case letters and digits; placeholders here are not.
@@ -111,7 +98,7 @@ class StartupTests(unittest.TestCase):
 
     def test_old_flux2_variables_are_ignored_and_change_nothing(self):
         base = {'RUNPOD_METRICS_TOKEN': 'chat-secret-' + 'x' * 40,
-                'RUNPOD_4BIT_POD_ID': 'fourbitpod1', 'RUNPOD_BF16_POD_ID': 'bf16pod2'}
+                'RUNPOD_4BIT_POD_ID': 'fourbitpod1'}
         _, expected, _ = self.render(base)
         leftovers = [
             {'FLUX2_METRICS_TARGET': 'images-8889.proxy.runpod.net',

@@ -26,80 +26,90 @@ test("a 4bit conversation round-trips through local history", () => {
   assert.equal(loaded.messages[1].model, "4bit");
 });
 
-test("a conversation or answer saved without a model tag loads as bf16", () => {
-  const legacy = { id: "old", title: "old", updatedAt: 1, messages: [
-    { id: "u", role: "user", content: "question" },
-    { id: "a", role: "assistant", content: "answer", state: "complete" },
-  ] };
-  const [loaded] = parseConversations(JSON.stringify([legacy]));
-  assert.equal(loaded.model, "bf16");
-  assert.equal(loaded.messages[1].model, "bf16");
+const retiredChats = () => {
+  const base = fourBitChat();
+  return {
+    "a bf16 conversation": { ...base, id: randomUUID(), model: "bf16", messages: base.messages.map(m => m.role === "assistant" ? { ...m, model: "bf16" } : m) },
+    "an untagged conversation": { ...base, id: randomUUID(), model: undefined },
+    "a conversation with an untagged answer": { ...base, id: randomUUID(), messages: [...base.messages, { id: "u2", role: "user", content: "more" }, { id: "a2", role: "assistant", content: "old", state: "complete" }] },
+    "a conversation with a bf16 answer": { ...base, id: randomUUID(), messages: [...base.messages, { id: "u2", role: "user", content: "more" }, { id: "a2", role: "assistant", content: "old", state: "complete", model: "bf16", useAdapter: true }] },
+    "a conversation tagged with an unknown model": { ...base, id: randomUUID(), model: "awq" },
+  };
+};
+
+test("bf16 and untagged conversations and answers are dropped from the browser cache; 4-bit ones are kept without useAdapter", () => {
+  const kept = { ...fourBitChat(), useAdapter: false, messages: fourBitChat().messages.map(m => ({ ...m, useAdapter: false })) };
+  for (const [name, retired] of Object.entries(retiredChats())) {
+    const loaded = parseConversations(JSON.stringify([retired, kept]));
+    assert.deepEqual(loaded.map(chat => chat.id), [kept.id], `${name} is dropped`);
+    assert.equal(loaded[0].model, "4bit"); assert.equal(loaded[0].messages[1].model, "4bit");
+    assert.equal(JSON.stringify(loaded).includes("useAdapter"), false, "useAdapter is not kept");
+  }
 });
 
-test("a 4bit conversation saves to cloud history, survives a cache restore and loads back as 4bit", async () => {
+test("bf16 and untagged conversations are dropped from the cloud list and cloud pages, nothing is relabeled", async () => {
+  for (const [name, retired] of Object.entries(retiredChats())) {
+    const listed = { id: retired.id, title: retired.title, updatedAt: 1, revision: 1, cursor: new Date().toISOString(), ...(retired.model === undefined ? {} : { model: retired.model }) };
+    const { store } = harness(async rpcName => {
+      if (rpcName === "list_chat_history") return { data: [listed], error: null };
+      return { data: usage, error: null };
+    });
+    await store.refresh();
+    if (retired.model === "4bit") assert.ok(store.entries.has(retired.id), `${name} is listed by its conversation tag`);
+    else assert.equal(store.entries.has(retired.id), false, `${name} stays out of the cloud list`);
+    store.dispose();
+    const page = harness(async rpcName => {
+      if (rpcName === "list_chat_history") return { data: [{ ...listed, model: "4bit" }], error: null };
+      if (rpcName === "get_chat_history_v2") return { data: { payload: { title: retired.title, model: retired.model, messages: retired.messages }, revision: 1, totalMessages: retired.messages.length, updatedAt: 1 }, error: null };
+      return { data: usage, error: null };
+    });
+    await page.store.refresh();
+    assert.equal(await page.store.load(retired.id), null, `${name} is dropped from its cloud page`);
+    assert.equal(page.store.entries.has(retired.id), false);
+    assert.equal(page.merges.flat().some(chat => chat.id === retired.id && chat.messages.length > 0), false);
+    page.store.dispose();
+
+  }
+});
+
+test("bf16 and untagged chats are dropped from the cached cloud history and its outbox", () => {
+  const kept = fourBitChat();
+  for (const [name, retired] of Object.entries(retiredChats())) {
+    const { store, storage } = harness(async () => ({ data: null, error: "offline" }));
+    const entry = (chat: unknown, payload: unknown) => ({ chat, revision: 1, loaded: true, state: "pending", createdAt: new Date().toISOString(),
+      operation: { id: randomUUID(), revision: 1, payload } });
+    storage.setItem("qa:user:alice", JSON.stringify([
+      entry(retired, { title: retired.title, model: retired.model, messages: retired.messages }),
+      entry({ ...kept }, { title: kept.title, model: retired.model, messages: retired.messages }),
+      entry({ ...kept, id: randomUUID() }, { title: kept.title, model: kept.model, messages: kept.messages }),
+    ]));
+    store.restore();
+    assert.equal(store.entries.size, 1, `${name} is dropped from the cache and from a pending write`);
+    assert.equal([...store.entries.values()][0].chat.model, "4bit");
+    store.dispose();
+  }
+});
+
+test("every save is tagged 4bit at conversation and answer level and carries no useAdapter", async () => {
   const saved: unknown[] = [];
-  const { store, records, storage } = harness(async (name, args) => {
+  const { store } = harness(async (name, args) => {
     if (name === "save_chat_v2") { saved.push(args!.p_payload); return { data: { status: "saved", revision: 1, evicted: [], usage }, error: null }; }
     return { data: usage, error: null };
   });
-  const chat = fourBitChat();
-  assert.equal(cloudPayload(chat).model, "4bit");
+  const chat = buildInvalidRecord<Conversation>({ ...fourBitChat(), useAdapter: true, messages: fourBitChat().messages.map(m => ({ ...m, useAdapter: true })) });
   store.stage(chat); await turn();
-  assert.equal(saved.length, 1);
-  const payload = saved[0]; assert.ok(isRecord(payload) && Array.isArray(payload.messages));
+  const [payload] = saved; assert.ok(isRecord(payload) && Array.isArray(payload.messages));
   assert.equal(payload.model, "4bit"); assert.equal(payload.messages[1].model, "4bit");
-  assert.equal(store.entries.get(chat.id)?.state, "saved");
+  assert.equal(JSON.stringify(payload).includes("useAdapter"), false);
+  assert.equal(JSON.stringify(cloudPayload(chat)).includes("useAdapter"), false);
   store.dispose();
-
-  const restored = new CloudHistoryStore("qa:user:alice", storage, async () => ({ data: null, error: "offline" }), () => {}, () => {}, () => {});
-  assert.ok(records.get("qa:user:alice")); restored.restore();
-  assert.equal(restored.entries.get(chat.id)?.chat.model, "4bit");
-  restored.dispose();
-
-  const remote = harness(async name => {
-    if (name === "list_chat_history") return { data: [{ id: chat.id, title: chat.title, updatedAt: 1, model: "4bit", revision: 1, cursor: new Date().toISOString() }], error: null };
-    if (name === "get_chat_history_v2") return { data: { payload, revision: 1, totalMessages: 2, updatedAt: 1 }, error: null };
-    return { data: usage, error: null };
-  });
-  await remote.store.refresh();
-  assert.equal(remote.store.entries.get(chat.id)?.chat.model, "4bit", "earlier AWQ-era 4bit rows appear again");
-  const loaded = await remote.store.load(chat.id);
-  assert.equal(loaded?.model, "4bit"); assert.equal(loaded?.messages[1].model, "4bit");
-  remote.store.dispose();
 });
 
-test("an untagged answer takes its conversation's model", () => {
-  const chat = { ...fourBitChat(), messages: [{ id: "img", role: "assistant", content: "", state: "complete" }] };
-  const [loaded] = parseConversations(JSON.stringify([chat]));
-  assert.equal(loaded.messages[0].model, "4bit");
-});
-
-test("a cloud conversation saved without a model tag loads as bf16 from listings, pages and the cache", async () => {
-  const id = randomUUID();
-  const payload = { title: "old", messages: [{ id: "u", role: "user", content: "q" }, { id: "a", role: "assistant", content: "a", state: "complete" }] };
-  const { store, storage } = harness(async name => {
-    if (name === "list_chat_history") return { data: [{ id, title: "old", updatedAt: 1, revision: 1, cursor: new Date().toISOString() }], error: null };
-    if (name === "get_chat_history_v2") return { data: { payload, revision: 1, totalMessages: 2, updatedAt: 1 }, error: null };
-    return { data: usage, error: null };
-  });
-  await store.refresh();
-  assert.equal(store.entries.get(id)?.chat.model, "bf16");
-  const loaded = await store.load(id);
-  assert.equal(loaded?.model, "bf16"); assert.equal(loaded?.messages[1].model, "bf16");
-  store.dispose();
-  const restored = new CloudHistoryStore("qa:user:alice", storage, async () => ({ data: null, error: "offline" }), () => {}, () => {}, () => {});
-  storage.setItem("qa:user:alice", JSON.stringify([{ chat: { id, title: "old", updatedAt: 1, messages: payload.messages }, revision: 1, loaded: true, state: "saved", createdAt: new Date().toISOString() }]));
-  restored.restore();
-  assert.equal(restored.entries.get(id)?.chat.model, "bf16"); assert.equal(restored.entries.get(id)?.chat.messages[1].model, "bf16");
-  restored.dispose();
-});
-
-test("conversations tagged with an unknown model stay out of local and cloud history", async () => {
+test("bf16 and untagged conversations are never staged for cloud history", async () => {
   let saves = 0;
   const { store } = harness(async name => { if (name === "save_chat_v2") saves++; return { data: usage, error: null }; });
-  const unknown = buildInvalidRecord<Conversation>({ ...fourBitChat(), model: "awq" });
-  assert.deepEqual(parseConversations(JSON.stringify([unknown])), []);
-  store.stage(unknown); await turn();
+  for (const retired of Object.values(retiredChats())) store.stage(buildInvalidRecord<Conversation>(retired));
+  await turn();
   assert.equal(saves, 0); assert.equal(store.entries.size, 0); store.dispose();
 });
 
