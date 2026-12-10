@@ -2,7 +2,7 @@
 
 On the `4bit` profile the chat model decides when a message is an **image request**
 and writes the **image prompt** itself, through a `generate_image` tool in the Go
-gateway (ADR 0011). The gateway ends the reply with the chat model's short line and
+gateway (ADR 0012). The gateway ends the reply with the chat model's short line and
 one `image-prompt` SSE event. It never calls RunPod and keeps no image state; the
 Chat app submits the image prompt to the **image model**.
 
