@@ -171,10 +171,11 @@ func (s *chatState) traceResponse(raw any) {
 										}
 										if fn, ok := call["function"].(map[string]any); ok {
 											f := map[string]any{}
-											for _, field := range []string{"name", "arguments"} {
-												if x, ok := fn[field]; ok {
-													f[field] = x
-												}
+											if x, ok := fn["name"]; ok {
+												f["name"] = x
+											}
+											if x, ok := fn["arguments"]; ok && (fn["name"] == "search_web" || fn["name"] == "read_page") {
+												f["arguments"] = x
 											}
 											safe["function"] = f
 										}
