@@ -568,6 +568,9 @@ func (s *chatState) webChat(ctx context.Context, model, mode string, messages []
 	if s.diagnostic != nil {
 		payload["stream_options"] = map[string]bool{"include_usage": true}
 	}
+	if run.imageCall != nil {
+		s.recovery = &pictureRecovery{ctx: ctx, model: model, conversation: conversation, tools: tools, maximum: run.maximum, temperature: temperature, cacheSalt: cacheSalt, settings: settings}
+	}
 	s.traceRequest("Final answer", payload, settings)
 	s.traceStart()
 	response, err := s.gateway.request(ctx, "POST", "/v1/chat/completions", payload)
@@ -581,6 +584,20 @@ func (s *chatState) webChat(ctx context.Context, model, mode string, messages []
 		return
 	}
 	run.streamFinal(response.Body)
+}
+
+func (run *webRun) complete(picture, done []byte) {
+	if run.imageCall != nil && !run.imageCall.finishForwarded && run.write([]byte(stopFrame)) != nil {
+		return
+	}
+	run.s.traceEnd(true, "")
+	if run.event("web-complete", map[string]any{"outcome": "completed"}) != nil {
+		return
+	}
+	if picture != nil && run.write(picture) != nil {
+		return
+	}
+	_ = run.write(done)
 }
 
 func (run *webRun) streamFinal(body io.Reader) {
@@ -610,26 +627,25 @@ func (run *webRun) streamFinal(body io.Reader) {
 			data := eventData(frame)
 			if bytes.Equal(data, []byte("[DONE]")) {
 				var picture []byte
+				recovered := false
 				if run.imageCall != nil {
 					var err error
 					if picture, err = run.imageCall.finish(); err != nil {
-						run.s.pictureCallRejected(err)
+						picture, err = run.s.pictureAfterRejection(run.imageCall, err)
+						recovered = err == nil
+					} else if picture == nil && finished && contentSeen {
+						picture, err = run.s.pictureAfterNoCall(run.imageCall)
+					}
+					if err != nil {
 						run.fail("invalid_image_tool_call")
 						return
 					}
 				}
-				if !finished || (!contentSeen && picture == nil) {
+				if !recovered && (!finished || (!contentSeen && picture == nil)) {
 					run.fail("incomplete_final_stream")
 					return
 				}
-				run.s.traceEnd(true, "")
-				if run.event("web-complete", map[string]any{"outcome": "completed"}) != nil {
-					return
-				}
-				if picture != nil && run.write(picture) != nil {
-					return
-				}
-				_ = run.write(frame)
+				run.complete(picture, frame)
 				return
 			}
 			if len(data) > 0 {
@@ -674,8 +690,12 @@ func (run *webRun) streamFinal(body io.Reader) {
 			if run.imageCall != nil && len(data) > 0 {
 				var err error
 				if frame, err = run.imageCall.observe(frame, data); err != nil {
-					run.s.pictureCallRejected(err)
-					run.fail("invalid_image_tool_call")
+					picture, err := run.s.pictureAfterRejection(run.imageCall, err)
+					if err != nil {
+						run.fail("invalid_image_tool_call")
+						return
+					}
+					run.complete(picture, []byte(doneFrame))
 					return
 				}
 			}

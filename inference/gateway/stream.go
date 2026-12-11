@@ -85,19 +85,27 @@ func (s *chatState) stream(ctx context.Context, body io.Reader, fitMs float64, u
 				}
 				frame := buffer[:end]
 				data := eventData(frame)
+				recovered := false
 				if s.imageCall != nil && len(data) > 0 {
+					var event []byte
 					var e error
 					if bytes.Equal(data, []byte("[DONE]")) {
-						var event []byte
-						if event, e = s.imageCall.finish(); e == nil && event != nil && write(event) != nil {
-							return
+						if event, e = s.imageCall.finish(); e != nil {
+							event, e = s.pictureAfterRejection(s.imageCall, e)
+						} else if event == nil {
+							event, e = s.pictureAfterNoCall(s.imageCall)
 						}
-					} else {
-						frame, e = s.imageCall.observe(frame, data)
+					} else if frame, e = s.imageCall.observe(frame, data); e != nil {
+						if event, e = s.pictureAfterRejection(s.imageCall, e); e == nil {
+							recovered = true
+							frame, data = []byte(doneFrame), []byte("[DONE]")
+						}
 					}
 					if e != nil {
-						s.pictureCallRejected(e)
 						failWith("invalid_image_tool_call", imageToolFailedStream)
+						return
+					}
+					if event != nil && ((!s.imageCall.finishForwarded && write([]byte(stopFrame)) != nil) || write(event) != nil) {
 						return
 					}
 				}
@@ -126,7 +134,7 @@ func (s *chatState) stream(ctx context.Context, body io.Reader, fitMs float64, u
 					timing["upstreamFirstContentMs"] = roundMillis(float64(observed.Sub(upstreamStarted)) / float64(time.Millisecond))
 					timing["gatewayFirstContentMs"] = roundMillis(float64(observed.Sub(s.started)) / float64(time.Millisecond))
 				}
-				if len(frame) > 0 && write(frame) != nil {
+				if (len(frame) > 0 && write(frame) != nil) || recovered {
 					return
 				}
 				buffer = buffer[end:]

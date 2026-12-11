@@ -102,7 +102,7 @@ func (s *chatState) traceRequest(phase string, payload map[string]any, settings 
 	s.trace.phase = phase
 	// Explicit allowlist excludes credentials, cache salts, and arbitrary fields.
 	clean := map[string]any{}
-	for _, k := range []string{"model", "messages", "tools", "tool_choice", "parallel_tool_calls", "stream", "stream_options", "max_tokens", "temperature", "chat_template_kwargs"} {
+	for _, k := range []string{"model", "messages", "tools", "tool_choice", "parallel_tool_calls", "stream", "stream_options", "max_tokens", "temperature", "chat_template_kwargs", "structured_outputs"} {
 		if v, ok := payload[k]; ok {
 			clean[k] = v
 		}
