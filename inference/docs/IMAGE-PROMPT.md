@@ -100,9 +100,14 @@ Replies without a tool call pass through unchanged.
 
 ### With web search (`webSearch` mode `auto` or `required`)
 
-The planner is offered `search_web`, `read_page` and `generate_image`. When it calls
-`generate_image`, tool use ends, a final call without tools writes the short line, and
-the reply ends:
+Web search does not decide about pictures. The planner is offered only `search_web` and
+`read_page` and never sees the image instructions; for an image request it answers
+`READY` like any other request that needs no search. The final answer call is offered
+`generate_image` and carries the image instructions, so the model writes the short line
+and calls the tool in that one streamed reply, as in ordinary chat. A turn can search
+first and then draw. No call carries the image instructions without offering the tool:
+a call that could only announce a picture used to end some replies with "I'm drawing…"
+and no picture (issue #141). The reply ends:
 
 ```text
 …the short line's content frames…
@@ -117,7 +122,8 @@ data: [DONE]
 ```
 
 `image-prompt` has no `runId` or `sequence`; it is not a web event. In `required` mode
-the first call must still be `search_web`.
+the first call must still be `search_web`. A `generate_image` call from the planner is
+an invalid tool call and fails the run.
 
 ### Errors
 
@@ -147,10 +153,10 @@ then carry the picture it drew:
 a trimmed prompt of 1 to 2,000 UTF-16 code units and a size from the shape table. Any
 other `picture`, or one on a user message, makes the request invalid (400).
 
-When `generate_image` is on offer, the gateway shows the model that turn as it happened:
+In a call that offers `generate_image`, the gateway shows the model that turn as it happened:
 the reply text with one `generate_image` call (the saved prompt and its shape), then the
-call's tool result `{"status":"drawing"}`. Without the tool on offer the turn stays plain
-text. The model then sees that every earlier "I'm drawing…" came with a call; without
+call's tool result `{"status":"drawing"}`. In a call without the tool, which includes
+every web search planner call, the turn stays plain text. The model then sees that every earlier "I'm drawing…" came with a call; without
 this it sometimes wrote the sentence on a follow-up and stopped without calling the tool
 (issue #139). Trimming removes whole user and assistant pairs, so a call is never kept
 without its result. The Chat app's server sends `picture` only to a gateway that reports
@@ -160,5 +166,4 @@ without its result. The Chat app's server sends `picture` only to a gateway that
 
 Image prompts stay out of diagnostics (ADR 0007). Request traces keep tool-call
 `arguments` only for `search_web` and `read_page`, in model requests, responses and
-streamed frames, and the `generate_image` tool record carries only the call's ID, type
-and name. The image prompt reaches the Chat app only in the `image-prompt` event.
+streamed frames. The image prompt reaches the Chat app only in the `image-prompt` event.
