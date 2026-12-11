@@ -391,13 +391,20 @@ func TestNoWebSearchCallCarriesImageInstructionsWithoutThePictureTool(t *testing
 }
 
 func TestInvalidImageToolCallDuringWebSearchEndsTheTurnWithAnError(t *testing.T) {
-	upstream := &webImageUpstream{planner: stopFixture(10), final: toolCallStream("Drawing.", `{"prompt":"","shape":"square"}`)}
-	response, text := chatThrough(t, webImageConfig(), upstream, webBody("auto"))
-	if response.StatusCode != 200 || len(imagePromptEvents(t, text)) != 0 {
-		t.Fatalf("%d %s", response.StatusCode, text)
-	}
-	if !strings.Contains(text, `"outcome":"failed","reason":"invalid_image_tool_call"`) || strings.Contains(text, `"outcome":"completed"`) || !strings.HasSuffix(text, "data: [DONE]\n\n") {
-		t.Fatalf("an invalid call must end the turn with an error: %s", text)
+	valid := toolCallStream("Drawing.", `{"prompt":"a cat","shape":"square"}`)
+	for name, final := range map[string]string{
+		"blank prompt":     toolCallStream("Drawing.", `{"prompt":"","shape":"square"}`),
+		"other tool":       strings.Replace(valid, "generate_image", "search_web", 1),
+		"cut off by limit": strings.Replace(valid, `"finish_reason":"tool_calls"`, `"finish_reason":"length"`, 1),
+	} {
+		upstream := &webImageUpstream{planner: stopFixture(10), final: final}
+		response, text := chatThrough(t, webImageConfig(), upstream, webBody("auto"))
+		if response.StatusCode != 200 || len(imagePromptEvents(t, text)) != 0 {
+			t.Fatalf("%s: %d %s", name, response.StatusCode, text)
+		}
+		if !strings.Contains(text, `"outcome":"failed","reason":"invalid_image_tool_call"`) || strings.Contains(text, `"outcome":"completed"`) || !strings.HasSuffix(text, "data: [DONE]\n\n") {
+			t.Fatalf("%s: an invalid call must end the turn with an error: %s", name, text)
+		}
 	}
 }
 
