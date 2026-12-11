@@ -613,6 +613,7 @@ func (run *webRun) streamFinal(body io.Reader) {
 				if run.imageCall != nil {
 					var err error
 					if picture, err = run.imageCall.finish(); err != nil {
+						run.s.pictureCallRejected(err)
 						run.fail("invalid_image_tool_call")
 						return
 					}
@@ -673,6 +674,7 @@ func (run *webRun) streamFinal(body io.Reader) {
 			if run.imageCall != nil && len(data) > 0 {
 				var err error
 				if frame, err = run.imageCall.observe(frame, data); err != nil {
+					run.s.pictureCallRejected(err)
 					run.fail("invalid_image_tool_call")
 					return
 				}

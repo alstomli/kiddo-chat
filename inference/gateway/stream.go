@@ -96,6 +96,7 @@ func (s *chatState) stream(ctx context.Context, body io.Reader, fitMs float64, u
 						frame, e = s.imageCall.observe(frame, data)
 					}
 					if e != nil {
+						s.pictureCallRejected(e)
 						failWith("invalid_image_tool_call", imageToolFailedStream)
 						return
 					}
