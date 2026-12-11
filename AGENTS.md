@@ -22,7 +22,7 @@ Moving the Pod, or finding where a Pod ID is configured: follow `inference/docs/
 
 ### Hosting
 
-Before changing or deploying anything hosted, or when assuming what a merge to `main` deploys: read `docs/hosting.md`. It maps each hosted service to how it gets its code and the names of its settings.
+Before changing or deploying anything hosted, or when assuming what a merge to `main` deploys: read `docs/hosting.md`. It maps each hosted service to what runs there, where it is served and how it gets its code.
 
 ### Domain docs
 
