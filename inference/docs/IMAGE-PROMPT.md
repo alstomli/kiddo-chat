@@ -167,3 +167,13 @@ without its result. The Chat app's server sends `picture` only to a gateway that
 Image prompts stay out of diagnostics (ADR 0007). Request traces keep tool-call
 `arguments` only for `search_web` and `read_page`, in model requests, responses and
 streamed frames. The image prompt reaches the Chat app only in the `image-prompt` event.
+
+When a `generate_image` call is rejected, the gateway writes one log line,
+`chat gateway: picture call rejected: <detail>`, and adds the same detail to the request
+trace's failure record. The detail names the rule the call broke, never the prompt:
+`shape_unknown:<shape>` (the shape reduced to letters, digits, spaces, `-` and `_`, at
+most 24 characters), `field_count_<n>`, `prompt_blank`, `prompt_too_long_<length>`,
+`prompt_not_string`, `shape_not_string`, `arguments_not_json`, `arguments_not_object`,
+`arguments_too_long`, `tool_name`, `call_index`, `call_name_changed`,
+`finish_reason_<reason>`, `finish_without_call`, or a malformed-frame code. What the
+Chat app receives is unchanged.

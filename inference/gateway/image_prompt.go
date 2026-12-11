@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"strconv"
 	"strings"
 )
@@ -23,7 +24,22 @@ const imageSystemPrompt = systemPrompt + imageInstructions
 
 var imageShapes = map[string][2]int{"square": {1024, 1024}, "portrait": {832, 1216}, "landscape": {1216, 832}}
 
-var errImageToolCall = errors.New("invalid image tool call")
+type imageCallRejection string
+
+func (r imageCallRejection) Error() string { return "invalid image tool call: " + string(r) }
+
+func nameFragment(value string) string {
+	kept := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '-' || r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		return -1
+	}, value)
+	if len(kept) > 24 {
+		kept = kept[:24]
+	}
+	return strings.TrimSpace(kept)
+}
 
 func (g *Gateway) imageGenerationReady() bool {
 	return g.cfg.ImageGenerationEnabled && g.cfg.WebSearchParser != "" && g.cfg.Model == imagePromptModel
@@ -51,23 +67,41 @@ type imagePrompt struct {
 }
 
 func parseImagePrompt(name, arguments string) (imagePrompt, error) {
-	if name != "generate_image" || len(arguments) > maxImageToolArguments {
-		return imagePrompt{}, errImageToolCall
+	if name != "generate_image" {
+		return imagePrompt{}, imageCallRejection("tool_name")
+	}
+	if len(arguments) > maxImageToolArguments {
+		return imagePrompt{}, imageCallRejection("arguments_too_long")
 	}
 	decoded, err := decodeJSON([]byte(arguments))
 	if err != nil {
-		return imagePrompt{}, errImageToolCall
+		return imagePrompt{}, imageCallRejection("arguments_not_json")
 	}
 	m, ok := decoded.(map[string]any)
-	if !ok || len(m) != 2 {
-		return imagePrompt{}, errImageToolCall
+	if !ok {
+		return imagePrompt{}, imageCallRejection("arguments_not_object")
+	}
+	if len(m) != 2 {
+		return imagePrompt{}, imageCallRejection("field_count_" + strconv.Itoa(len(m)))
 	}
 	prompt, ok := m["prompt"].(string)
-	shape, _ := m["shape"].(string)
+	if !ok {
+		return imagePrompt{}, imageCallRejection("prompt_not_string")
+	}
+	shape, ok := m["shape"].(string)
+	if !ok {
+		return imagePrompt{}, imageCallRejection("shape_not_string")
+	}
 	size, known := imageShapes[shape]
+	if !known {
+		return imagePrompt{}, imageCallRejection("shape_unknown:" + nameFragment(shape))
+	}
 	prompt = strings.TrimSpace(prompt)
-	if !ok || !known || blank(prompt) || utf16Len(prompt) > maxImagePromptLength {
-		return imagePrompt{}, errImageToolCall
+	if blank(prompt) {
+		return imagePrompt{}, imageCallRejection("prompt_blank")
+	}
+	if length := utf16Len(prompt); length > maxImagePromptLength {
+		return imagePrompt{}, imageCallRejection("prompt_too_long_" + strconv.Itoa(length))
 	}
 	return imagePrompt{prompt, size[0], size[1]}, nil
 }
@@ -86,11 +120,11 @@ type imageToolCall struct {
 func (c *imageToolCall) observe(frame, data []byte) ([]byte, error) {
 	decoded, err := decodeJSON(data)
 	if err != nil {
-		return nil, errImageToolCall
+		return nil, imageCallRejection("frame_not_json")
 	}
 	item, ok := decoded.(map[string]any)
 	if !ok {
-		return nil, errImageToolCall
+		return nil, imageCallRejection("frame_not_object")
 	}
 	choices, _ := item["choices"].([]any)
 	if len(choices) == 0 {
@@ -98,7 +132,7 @@ func (c *imageToolCall) observe(frame, data []byte) ([]byte, error) {
 	}
 	choice, ok := choices[0].(map[string]any)
 	if len(choices) != 1 || !ok {
-		return nil, errImageToolCall
+		return nil, imageCallRejection("frame_choices")
 	}
 	delta, _ := choice["delta"].(map[string]any)
 	changed := false
@@ -115,7 +149,7 @@ func (c *imageToolCall) observe(frame, data []byte) ([]byte, error) {
 	}
 	if reason == "tool_calls" {
 		if !c.seen {
-			return nil, errImageToolCall
+			return nil, imageCallRejection("finish_without_call")
 		}
 		choice["finish_reason"] = "stop"
 		changed = true
@@ -134,29 +168,29 @@ func (c *imageToolCall) observe(frame, data []byte) ([]byte, error) {
 func (c *imageToolCall) collect(calls any) error {
 	list, ok := calls.([]any)
 	if !ok {
-		return errImageToolCall
+		return imageCallRejection("calls_not_list")
 	}
 	for _, entry := range list {
 		call, ok := entry.(map[string]any)
 		if !ok {
-			return errImageToolCall
+			return imageCallRejection("call_not_object")
 		}
 		if index, present := call["index"]; present {
 			if n, ok := asInt(index); !ok || n != 0 {
-				return errImageToolCall
+				return imageCallRejection("call_index")
 			}
 		}
 		function, _ := call["function"].(map[string]any)
 		if name, ok := function["name"].(string); ok && name != "" {
 			if c.name != "" && c.name != name {
-				return errImageToolCall
+				return imageCallRejection("call_name_changed")
 			}
 			c.name = name
 		}
 		if fragment, ok := function["arguments"].(string); ok {
 			c.arguments.WriteString(fragment)
 			if c.arguments.Len() > maxImageToolArguments {
-				return errImageToolCall
+				return imageCallRejection("arguments_too_long")
 			}
 		}
 		c.seen = true
@@ -169,7 +203,7 @@ func (c *imageToolCall) finish() ([]byte, error) {
 		return nil, nil
 	}
 	if c.finished != "tool_calls" && c.finished != "stop" {
-		return nil, errImageToolCall
+		return nil, imageCallRejection("finish_reason_" + nameFragment(c.finished))
 	}
 	prompt, err := parseImagePrompt(c.name, c.arguments.String())
 	if err != nil {
@@ -223,4 +257,14 @@ func modelMessages(messages []Message, withTool bool) []Message {
 			Message{Role: "tool", Content: imageToolResult, ToolCallID: id})
 	}
 	return result
+}
+
+func (s *chatState) pictureCallRejected(err error) {
+	detail := "unknown"
+	var rejection imageCallRejection
+	if errors.As(err, &rejection) {
+		detail = string(rejection)
+	}
+	log.Print("chat gateway: picture call rejected: ", detail)
+	s.traceRecord("failure", map[string]any{"reason": "invalid_image_tool_call", "detail": detail})
 }
