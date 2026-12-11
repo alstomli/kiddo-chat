@@ -27,10 +27,16 @@ func (u *imageUpstream) sentMessages(t *testing.T) []map[string]any {
 	t.Helper()
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if len(u.payloads) == 0 {
+	var reply map[string]any
+	for _, payload := range u.payloads {
+		if payload["stream"] == true {
+			reply = payload
+		}
+	}
+	if reply == nil {
 		t.Fatal("no chat request reached the model")
 	}
-	raw := u.payloads[len(u.payloads)-1]["messages"].([]any)
+	raw := reply["messages"].([]any)
 	messages := make([]map[string]any, len(raw))
 	for i, m := range raw {
 		messages[i] = m.(map[string]any)

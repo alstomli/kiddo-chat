@@ -96,6 +96,9 @@ final system messages. Planners receive a short READY handoff instruction;
 final synthesis removes that phase instruction while retaining policy and date.
 When image generation is ready, the final call also carries the image instructions
 and offers `generate_image`; its directive then says only the web tools are finished.
+A rejected `generate_image` call, or a short final answer that announces a drawing
+without one, is recovered once as on the plain path; see
+[IMAGE-PROMPT.md](IMAGE-PROMPT.md#recovery).
 The strict parser still rejects incomplete tool and no-tool responses. A no-tool
 run uses the existing planner plus final calls and completes without sources;
 clients must not label that as a completed search.
@@ -129,7 +132,8 @@ One admitted request holds the existing account/global slot throughout all
 rounds, including provider work. Limits are 2 search attempts, 3 page attempts,
 5 model generation calls (up to 4 planners plus final), 6,000 evidence tokens
 total, and 1,500 tokens per page. Search snippets are individually capped at 600
-tokens. Evidence uses the serving tokenizer; provider JSON is capped at 1 MiB,
+tokens. Picture recovery can add a one-word check and one forced `generate_image` call
+after the final call; both stay inside the final answer reserve. Evidence uses the serving tokenizer; provider JSON is capped at 1 MiB,
 with at most 5 results per search and 10 unique source IDs. Initial page text is
 bounded before tokenization. No automatic provider retries occur.
 

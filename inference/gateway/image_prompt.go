@@ -112,9 +112,10 @@ func (p imagePrompt) event() []byte {
 }
 
 type imageToolCall struct {
-	seen           bool
-	name, finished string
-	arguments      strings.Builder
+	seen, usageReported, finishForwarded bool
+	name, finished                       string
+	arguments, line                      strings.Builder
+	completionTokens                     int
 }
 
 func (c *imageToolCall) observe(frame, data []byte) ([]byte, error) {
@@ -125,6 +126,11 @@ func (c *imageToolCall) observe(frame, data []byte) ([]byte, error) {
 	item, ok := decoded.(map[string]any)
 	if !ok {
 		return nil, imageCallRejection("frame_not_object")
+	}
+	if usage, ok := item["usage"].(map[string]any); ok {
+		if spent, ok := asInt(usage["completion_tokens"]); ok && spent >= 0 {
+			c.completionTokens, c.usageReported = spent, true
+		}
 	}
 	choices, _ := item["choices"].([]any)
 	if len(choices) == 0 {
@@ -154,10 +160,12 @@ func (c *imageToolCall) observe(frame, data []byte) ([]byte, error) {
 		choice["finish_reason"] = "stop"
 		changed = true
 	}
+	text, _ := delta["content"].(string)
+	c.line.WriteString(text)
+	c.finishForwarded = c.finishForwarded || reason != ""
 	if !changed {
 		return frame, nil
 	}
-	text, _ := delta["content"].(string)
 	if text == "" && choice["finish_reason"] == nil {
 		return nil, nil
 	}

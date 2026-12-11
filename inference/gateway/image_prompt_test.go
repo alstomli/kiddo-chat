@@ -374,8 +374,12 @@ func TestNoWebSearchCallCarriesImageInstructionsWithoutThePictureTool(t *testing
 	for name, c := range map[string]Config{"image generation on": webImageConfig(), "image generation off": webConfig(&fakeWeb{})} {
 		upstream := &webImageUpstream{planner: toolFixture("search_web", `{"query":"facts"}`, 10), later: stopFixture(10), final: finalFixture}
 		chatThrough(t, c, upstream, webBody("auto"))
-		if len(upstream.requests) != 3 {
-			t.Fatalf("%s: want two planning calls and a final answer call, got %d", name, len(upstream.requests))
+		want := 3
+		if c.ImageGenerationEnabled {
+			want = 4
+		}
+		if len(upstream.requests) != want {
+			t.Fatalf("%s: want two planning calls, a final answer call and, with the picture tool on offer, the check on its short reply, got %d", name, len(upstream.requests))
 		}
 		for i, request := range upstream.requests {
 			instructed := strings.Contains(systemOf(request), "generate_image")

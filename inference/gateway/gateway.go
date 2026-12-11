@@ -219,6 +219,7 @@ type chatState struct {
 	trace      *traceState
 	image      bool
 	imageCall  *imageToolCall
+	recovery   *pictureRecovery
 	started    time.Time
 }
 
@@ -485,6 +486,13 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request) {
 		payload["tools"] = tools
 		payload["tool_choice"] = "auto"
 		payload["parallel_tool_calls"] = false
+	}
+	if s.imageCall != nil {
+		s.recovery = &pictureRecovery{ctx: ctx, model: selectedModel, tools: tools, maximum: maximum, temperature: temperature, settings: settings}
+		for _, m := range conversation {
+			s.recovery.conversation = append(s.recovery.conversation, m)
+		}
+		s.recovery.cacheSalt, _ = payload["cache_salt"].(string)
 	}
 	s.traceRequest("Chat", payload, settings)
 	response, e := g.request(ctx, "POST", "/v1/chat/completions", payload)

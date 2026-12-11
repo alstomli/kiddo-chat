@@ -42,8 +42,8 @@ picture; to write a complete, standalone image prompt from the whole conversatio
 describe any attached image in words, since the image model never receives it; to pick
 the shape; and that the words "jianzhi style" give the paper-cut look.
 
-The gateway accepts a call only when all of these hold, and otherwise ends the turn with
-an error and no `image-prompt` event:
+The gateway accepts a call only when all of these hold. A call that breaks one of them
+is rejected and the gateway tries once to recover (see [Recovery](#recovery)):
 
 - exactly one call, named `generate_image`, that finished with `tool_calls` or `stop`
   (a call cut off by the token limit is refused);
@@ -57,6 +57,51 @@ an error and no `image-prompt` event:
 | `square` | 1024 | 1024 |
 | `portrait` | 832 | 1216 |
 | `landscape` | 1216 | 832 |
+
+## Recovery
+
+The gateway does not treat the model's first attempt as final (issue #142). At most once
+per turn, on the plain path and in the web search final answer call alike, it makes one
+more model call with `generate_image` forced:
+
+- **Rejected call.** The streamed call broke a rule above. The gateway stops forwarding
+  that stream and makes the forced call; no check comes first, because the model already
+  chose to draw.
+- **No call.** The reply ended with `finish_reason: "stop"`, without a tool call, in a
+  call that offered `generate_image`, and its text is at most 400 UTF-16 code units. The
+  gateway first asks the model one question at the end of the same conversation: did
+  that reply tell the person a picture is being drawn? The answer is constrained to
+  `yes` or `no` (`structured_outputs: {"choice": ["yes", "no"]}`, `temperature: 0`,
+  `max_tokens: 4`, `tool_choice: "none"`). Only `yes` leads to the forced call. Any other
+  answer, or a failed check, leaves the reply as it was.
+
+The forced call is not streamed. It carries the same conversation and tool as the call
+it follows, plus the text already streamed as an assistant turn when there is any,
+with `tool_choice: {"type": "function", "function": {"name": "generate_image"}}` and
+`parallel_tool_calls: false`. Its call must pass the same rules. The text already sent
+stays as the reply; the reply then ends with the forced call's `image-prompt` event as in
+the reply contract below. When the first stream was stopped before its finish frame, the
+gateway sends `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}` in its place.
+Nothing else from the rejected stream is forwarded.
+
+If the forced call fails, makes no call, or makes an invalid one, the turn ends as under
+[Errors](#errors). Long replies, replies with a valid call, text replies cut off by the token
+limit, and calls that did not offer `generate_image` trigger neither the check nor the
+forced call. A short ordinary reply costs one check and reaches the person unchanged.
+
+The extra calls run inside the turn: the same deadline, the same admission slot, and the
+turn's output token budget. The budget is the `max_tokens` of the call being recovered
+(`outputTokens` on the plain path, the final answer reserve with web search). The forced
+call gets what is left of it:
+
+- when the stream reported usage (it does when diagnostics are requested), the budget
+  minus the reported completion tokens;
+- otherwise the budget minus one token per byte of the text and call arguments already
+  streamed, which never undercounts, and at most 1,024;
+- minus 4 when the check ran.
+
+The check runs only when at least 4 tokens are left. With nothing left for the forced
+call, recovery fails without calling the model.
 
 ## Reply contract (version 1)
 
@@ -127,7 +172,7 @@ an invalid tool call and fails the run.
 
 ### Errors
 
-An invalid call in ordinary chat ends the reply with:
+A rejected call that recovery could not replace ends the reply in ordinary chat with:
 
 ```text
 data: {"error":{"message":"The picture request could not be read. Please ask again."}}
@@ -175,5 +220,15 @@ trace's failure record. The detail names the rule the call broke, never the prom
 most 24 characters), `field_count_<n>`, `prompt_blank`, `prompt_too_long_<length>`,
 `prompt_not_string`, `shape_not_string`, `arguments_not_json`, `arguments_not_object`,
 `arguments_too_long`, `tool_name`, `call_index`, `call_name_changed`,
-`finish_reason_<reason>`, `finish_without_call`, or a malformed-frame code. What the
-Chat app receives is unchanged.
+`finish_reason_<reason>`, `finish_without_call`, or a malformed-frame code.
+
+Recovery adds one more log line, naming what set it off (`rejected call` or `no call`):
+`chat gateway: picture call recovered (<trigger>)` or
+`chat gateway: picture call recovery failed (<trigger>): <detail>`. The failure detail is
+a rule from the list above, or `model_unavailable`, `invalid_model_response`,
+`call_count` (the forced reply held no call or more than one) or `no_budget`. A check
+answered `no` is not logged. In a request trace the check and the forced call appear as
+the phases `Picture check` and `Picture recovery`, each with its request and response and
+with `generate_image` arguments removed like everywhere else, followed by a `recovery`
+record: `{"trigger": …, "outcome": "recovered"}` or
+`{"trigger": …, "outcome": "failed", "detail": …}`.
