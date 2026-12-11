@@ -35,7 +35,7 @@ the server. If applying configuration resets the container, allow for model
 reload rather than advertising readiness before verification is complete.
 The launcher never guesses a parser from a Qwen model name. The gateway gates
 the served alias on its own verification match. Image generation reuses the same
-parser setting and also offers `generate_image` to the planner; see
+parser setting and offers `generate_image` in the final answer call, never to the planner; see
 [IMAGE-PROMPT.md](IMAGE-PROMPT.md).
 
 The existing manual deployment workflow has explicit `web_search_action`
@@ -94,6 +94,8 @@ current facts and external verification, and keeps stable knowledge and
 supplied-text tasks direct. A request-scoped UTC date stays in both planner and
 final system messages. Planners receive a short READY handoff instruction;
 final synthesis removes that phase instruction while retaining policy and date.
+When image generation is ready, the final call also carries the image instructions
+and offers `generate_image`; its directive then says only the web tools are finished.
 The strict parser still rejects incomplete tool and no-tool responses. A no-tool
 run uses the existing planner plus final calls and completes without sources;
 clients must not label that as a completed search.
@@ -139,7 +141,8 @@ deducted. Planning stops once that value is zero or less. The final request stay
 within its reserve. A small user budget may prevent valid tool calls; it fails
 rather than silently raising the budget. Context
 fitting counts full messages and the same tool schemas before each planner,
-reserving final output and user safety tokens. Initial fitting can trim complete
+reserving final output and user safety tokens. When the final call offers
+`generate_image`, initial fitting also counts that call's messages and tool schema. Initial fitting can trim complete
 historic pairs; once tool turns begin, context exhaustion fails rather than
 silently deleting evidence or tool-call/result pairs.
 

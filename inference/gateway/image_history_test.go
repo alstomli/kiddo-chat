@@ -162,23 +162,23 @@ func TestWithoutTheToolOnOfferAnEarlierPictureStaysPlainText(t *testing.T) {
 	}
 }
 
-func TestAnEarlierPictureReachesTheWebSearchCallsAsItsCallAndResult(t *testing.T) {
+func TestAnEarlierPictureReachesOnlyTheFinalAnswerCallAsItsCallAndResult(t *testing.T) {
 	body := strings.TrimSuffix(pictureHistoryRequest(portraitPicture()), "}") + `,"webSearch":{"version":1,"mode":"auto"}}`
-	upstream := &webImageUpstream{planner: toolFixture("generate_image", `{"prompt":"Gojo","shape":"portrait"}`, 10), final: shortLineFixture}
+	upstream := &webImageUpstream{planner: stopFixture(10), final: toolCallStream("Redrawing Gojo.", `{"prompt":"Gojo","shape":"portrait"}`)}
 	response, text := chatThrough(t, webImageConfig(), upstream, body)
-	if response.StatusCode != 200 {
+	if response.StatusCode != 200 || len(imagePromptEvents(t, text)) != 1 {
 		t.Fatalf("%d %s", response.StatusCode, text)
 	}
 	planner := upstream.requests[0]["messages"].([]any)
-	if len(planner) != 5 || messagesWithRole(planner, "tool") != 1 || !hasToolCalls(planner[2:3]) {
-		t.Fatalf("planner sees the earlier call and its result: %v", planner)
-	}
-	if call := planner[2].(map[string]any)["tool_calls"].([]any)[0].(map[string]any); call["id"] != planner[3].(map[string]any)["tool_call_id"] {
-		t.Fatalf("the result answers the earlier call: %v", planner)
+	if len(planner) != 4 || hasToolCalls(planner) || messagesWithRole(planner, "tool") != 0 {
+		t.Fatalf("planning is not offered the tool, so it sees the earlier picture as plain text: %v", planner)
 	}
 	final := upstream.finalSeen["messages"].([]any)
-	if messagesWithRole(final, "tool") != 2 {
-		t.Fatalf("the final call keeps the earlier call's result and this turn's: %v", final)
+	if len(final) != 5 || messagesWithRole(final, "tool") != 1 || !hasToolCalls(final[2:3]) {
+		t.Fatalf("the final answer call sees the earlier call and its result: %v", final)
+	}
+	if call := final[2].(map[string]any)["tool_calls"].([]any)[0].(map[string]any); call["id"] != final[3].(map[string]any)["tool_call_id"] {
+		t.Fatalf("the result answers the earlier call: %v", final)
 	}
 }
 

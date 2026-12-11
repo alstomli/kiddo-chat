@@ -261,6 +261,7 @@ func TestImagePromptsStayOutOfDiagnostics(t *testing.T) {
 type webImageUpstream struct {
 	mu        sync.Mutex
 	planner   any
+	later     any
 	final     string
 	requests  []map[string]any
 	finalSeen map[string]any
@@ -281,7 +282,24 @@ func (u *webImageUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, u.final)
 		return
 	}
+	if u.later != nil && len(u.requests) > 1 {
+		json.NewEncoder(w).Encode(u.later)
+		return
+	}
 	json.NewEncoder(w).Encode(u.planner)
+}
+
+func toolNames(payload map[string]any) string {
+	names := []string{}
+	tools, _ := payload["tools"].([]any)
+	for _, tool := range tools {
+		names = append(names, tool.(map[string]any)["function"].(map[string]any)["name"].(string))
+	}
+	return strings.Join(names, ",")
+}
+
+func systemOf(payload map[string]any) string {
+	return payload["messages"].([]any)[0].(map[string]any)["content"].(string)
 }
 
 const shortLineFixture = "data: {\"choices\":[{\"delta\":{\"content\":\"Drawing your cabin now.\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
@@ -292,66 +310,121 @@ func webImageConfig() Config {
 	return c
 }
 
-func TestImageRequestDuringWebSearchEndsWithTheShortLineAndOneImagePromptEvent(t *testing.T) {
+func TestImageRequestDuringWebSearchIsDrawnByTheFinalAnswerCall(t *testing.T) {
 	prompt := "A cozy log cabin at dusk in deep snow"
-	upstream := &webImageUpstream{planner: toolFixture("generate_image", `{"prompt":`+jsonString(prompt)+`,"shape":"landscape"}`, 10), final: shortLineFixture}
+	upstream := &webImageUpstream{planner: stopFixture(10), final: toolCallStream("Drawing your cabin now.", `{"prompt":`+jsonString(prompt)+`,"shape":"landscape"}`)}
 	response, text := chatThrough(t, webImageConfig(), upstream, webBody("auto"))
 	if response.StatusCode != 200 || response.Header.Get("X-Chat-Web-Search") != "1" {
 		t.Fatalf("%d %s", response.StatusCode, text)
 	}
+	if len(upstream.requests) != 2 {
+		t.Fatalf("want one planning call and one final answer call, got %d", len(upstream.requests))
+	}
 	planner := upstream.requests[0]
-	names := []string{}
-	for _, tool := range planner["tools"].([]any) {
-		names = append(names, tool.(map[string]any)["function"].(map[string]any)["name"].(string))
+	if toolNames(planner) != "search_web,read_page" {
+		t.Fatalf("planning must offer only the web tools: %s", toolNames(planner))
 	}
-	if strings.Join(names, ",") != "search_web,read_page,generate_image" {
-		t.Fatalf("planner tools %v", names)
+	if strings.Contains(systemOf(planner), "generate_image") || strings.Contains(systemOf(planner), "jianzhi") {
+		t.Fatal("planning must not see the image instructions")
 	}
-	if !strings.Contains(planner["messages"].([]any)[0].(map[string]any)["content"].(string), "jianzhi style") {
-		t.Fatal("planner system prompt lacks the image instructions")
+	if toolNames(upstream.finalSeen) != "generate_image" || upstream.finalSeen["tool_choice"] != "auto" || upstream.finalSeen["parallel_tool_calls"] != false {
+		t.Fatalf("the final answer call must offer generate_image: %v", upstream.finalSeen)
 	}
-	if upstream.finalSeen == nil || upstream.finalSeen["tools"] != nil {
-		t.Fatalf("the short line comes from a final call without tools: %v", upstream.finalSeen)
-	}
-	if !strings.Contains(upstream.finalSeen["messages"].([]any)[0].(map[string]any)["content"].(string), "one short sentence") {
-		t.Fatal("the final call must ask for one short line")
+	if !strings.Contains(systemOf(upstream.finalSeen), "jianzhi style") {
+		t.Fatal("the final answer call lacks the image instructions")
 	}
 	events := imagePromptEvents(t, text)
 	if len(events) != 1 || events[0]["prompt"] != prompt || events[0]["width"] != float64(1216) || events[0]["height"] != float64(832) || events[0]["version"] != float64(1) {
 		t.Fatalf("want one landscape image-prompt event: %s", text)
 	}
 	line, event, done := strings.Index(text, "Drawing your cabin now."), strings.Index(text, "event: image-prompt"), strings.Index(text, "data: [DONE]")
-	if line < 0 || line > event || event > done || !strings.Contains(text, `"outcome":"completed"`) {
-		t.Fatalf("reply must be the short line, then the image-prompt event, then [DONE]: %s", text)
+	if line < 0 || line > event || event > done || !strings.Contains(text, `"outcome":"completed"`) || strings.Contains(text, "tool_calls") {
+		t.Fatalf("reply must be the short line, then the image-prompt event, then [DONE], with no tool frames: %s", text)
+	}
+}
+
+func TestAPictureCallWithoutAShortLineStillCompletesDuringWebSearch(t *testing.T) {
+	upstream := &webImageUpstream{planner: stopFixture(10), final: toolCallStream("", `{"prompt":"a red kite","shape":"square"}`)}
+	_, text := chatThrough(t, webImageConfig(), upstream, webBody("auto"))
+	if len(imagePromptEvents(t, text)) != 1 || !strings.Contains(text, `"outcome":"completed"`) {
+		t.Fatalf("a call without a line is still a picture: %s", text)
+	}
+}
+
+func TestOrdinaryAnswersDuringWebSearchAreUnchangedWhenThePictureToolIsOffered(t *testing.T) {
+	upstream := &webImageUpstream{planner: stopFixture(10), final: finalFixture}
+	_, text := chatThrough(t, webImageConfig(), upstream, webBody("auto"))
+	if len(imagePromptEvents(t, text)) != 0 || !strings.Contains(text, `data: {"choices":[{"delta":{"content":"Evidence [S1]"}}]}`+"\n\n") || !strings.Contains(text, `"outcome":"completed"`) {
+		t.Fatalf("an ordinary answer must pass through unchanged: %s", text)
+	}
+}
+
+func TestASearchCanBeFollowedByAPictureInTheSameTurn(t *testing.T) {
+	upstream := &webImageUpstream{planner: toolFixture("search_web", `{"query":"log cabin styles"}`, 10), later: stopFixture(10), final: toolCallStream("Drawing a cabin like [S1].", `{"prompt":"a log cabin","shape":"square"}`)}
+	_, text := chatThrough(t, webImageConfig(), upstream, webBody("required"))
+	if !strings.Contains(text, "event: web-sources") || !strings.Contains(text, `"sourceId":"S1"`) || len(imagePromptEvents(t, text)) != 1 || !strings.Contains(text, `"outcome":"completed"`) {
+		t.Fatalf("want sources and a picture: %s", text)
+	}
+	if messagesWithRole(upstream.finalSeen["messages"].([]any), "tool") != 1 {
+		t.Fatalf("the final answer call keeps the search result: %v", upstream.finalSeen["messages"])
+	}
+}
+
+func TestNoWebSearchCallCarriesImageInstructionsWithoutThePictureTool(t *testing.T) {
+	for name, c := range map[string]Config{"image generation on": webImageConfig(), "image generation off": webConfig(&fakeWeb{})} {
+		upstream := &webImageUpstream{planner: toolFixture("search_web", `{"query":"facts"}`, 10), later: stopFixture(10), final: finalFixture}
+		chatThrough(t, c, upstream, webBody("auto"))
+		if len(upstream.requests) != 3 {
+			t.Fatalf("%s: want two planning calls and a final answer call, got %d", name, len(upstream.requests))
+		}
+		for i, request := range upstream.requests {
+			instructed := strings.Contains(systemOf(request), "generate_image")
+			offered := strings.Contains(toolNames(request), "generate_image")
+			if instructed != offered {
+				t.Fatalf("%s: call %d has image instructions %v but offers the tool %v", name, i, instructed, offered)
+			}
+		}
+		if offered := toolNames(upstream.finalSeen) == "generate_image"; offered != c.ImageGenerationEnabled {
+			t.Fatalf("%s: final answer call offers the picture tool: %v", name, offered)
+		}
 	}
 }
 
 func TestInvalidImageToolCallDuringWebSearchEndsTheTurnWithAnError(t *testing.T) {
-	upstream := &webImageUpstream{planner: toolFixture("generate_image", `{"prompt":"","shape":"square"}`, 10), final: shortLineFixture}
-	response, text := chatThrough(t, webImageConfig(), upstream, webBody("auto"))
-	if response.StatusCode != 200 || len(imagePromptEvents(t, text)) != 0 || upstream.finalSeen != nil {
-		t.Fatalf("%d %s", response.StatusCode, text)
-	}
-	if !strings.Contains(text, `"outcome":"failed","reason":"invalid_image_tool_call"`) || !strings.HasSuffix(text, "data: [DONE]\n\n") {
-		t.Fatalf("an invalid call must end the turn with an error: %s", text)
+	valid := toolCallStream("Drawing.", `{"prompt":"a cat","shape":"square"}`)
+	for name, final := range map[string]string{
+		"blank prompt":     toolCallStream("Drawing.", `{"prompt":"","shape":"square"}`),
+		"other tool":       strings.Replace(valid, "generate_image", "search_web", 1),
+		"cut off by limit": strings.Replace(valid, `"finish_reason":"tool_calls"`, `"finish_reason":"length"`, 1),
+	} {
+		upstream := &webImageUpstream{planner: stopFixture(10), final: final}
+		response, text := chatThrough(t, webImageConfig(), upstream, webBody("auto"))
+		if response.StatusCode != 200 || len(imagePromptEvents(t, text)) != 0 {
+			t.Fatalf("%s: %d %s", name, response.StatusCode, text)
+		}
+		if !strings.Contains(text, `"outcome":"failed","reason":"invalid_image_tool_call"`) || strings.Contains(text, `"outcome":"completed"`) || !strings.HasSuffix(text, "data: [DONE]\n\n") {
+			t.Fatalf("%s: an invalid call must end the turn with an error: %s", name, text)
+		}
 	}
 }
 
-func TestWebSearchToolsAreUnchangedWithoutImageGeneration(t *testing.T) {
-	upstream := &webImageUpstream{planner: toolFixture("generate_image", `{"prompt":"a cat","shape":"square"}`, 10), final: shortLineFixture}
-	response, text := chatThrough(t, webConfig(&fakeWeb{}), upstream, webBody("auto"))
-	if response.StatusCode != 200 || len(imagePromptEvents(t, text)) != 0 || !strings.Contains(text, `"reason":"invalid_tool_call"`) {
-		t.Fatalf("an unoffered tool must stay invalid: %d %s", response.StatusCode, text)
-	}
-	if len(upstream.requests[0]["tools"].([]any)) != 2 {
-		t.Fatal("web search must offer only its own tools")
+func TestPlanningCannotCallThePictureTool(t *testing.T) {
+	for name, c := range map[string]Config{"image generation on": webImageConfig(), "image generation off": webConfig(&fakeWeb{})} {
+		upstream := &webImageUpstream{planner: toolFixture("generate_image", `{"prompt":"a cat","shape":"square"}`, 10), final: shortLineFixture}
+		response, text := chatThrough(t, c, upstream, webBody("auto"))
+		if response.StatusCode != 200 || len(imagePromptEvents(t, text)) != 0 || !strings.Contains(text, `"reason":"invalid_tool_call"`) {
+			t.Fatalf("%s: an unoffered tool must stay invalid: %d %s", name, response.StatusCode, text)
+		}
+		if toolNames(upstream.requests[0]) != "search_web,read_page" {
+			t.Fatalf("%s: planning must offer only the web tools", name)
+		}
 	}
 }
 
 func TestImagePromptsStayOutOfWebSearchDiagnostics(t *testing.T) {
 	c := webImageConfig()
 	c.Diagnostics = true
-	upstream := &webImageUpstream{planner: toolFixture("generate_image", `{"prompt":"A secret garden behind the red door","shape":"square"}`, 10), final: shortLineFixture}
+	upstream := &webImageUpstream{planner: stopFixture(10), final: toolCallStream("Drawing.", `{"prompt":"A secret garden behind the red door","shape":"square"}`)}
 	_, server := testGateway(t, c, upstream)
 	request := authorizedRequest(context.Background(), server.URL, webBody("auto"))
 	request.Header.Set("X-Chat-Diagnostics", "1")
