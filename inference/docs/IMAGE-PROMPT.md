@@ -42,6 +42,22 @@ picture; to write a complete, standalone image prompt from the whole conversatio
 describe any attached image in words, since the image model never receives it; to pick
 the shape; and that the words "jianzhi style" give the paper-cut look.
 
+It also carries writing rules for the image model, FLUX.1-dev, with one example prompt:
+
+- plain descriptive sentences, not keyword lists;
+- the main subject and its action first, then the setting, then lighting and art style;
+- always a named art style or medium, a children's picture-book illustration when the
+  person asks for none;
+- how many of each thing and where each one is;
+- only what should be in the picture, since FLUX.1-dev has no negative prompt and
+  "no" or "without" tends to add the thing named;
+- words to be drawn go inside double quotes and stay short;
+- no weight syntax such as `(word:1.3)` and no filler such as "masterpiece" or "4k";
+- about 40 to 80 words;
+- no plain white background, which tends to come out blurry.
+
+These rules are guidance to the chat model. The gateway does not check them.
+
 The gateway accepts a call only when all of these hold. A call that breaks one of them
 is rejected and the gateway tries once to recover (see [Recovery](#recovery)):
 
