@@ -189,7 +189,7 @@ func TestImageSystemPromptTellsTheModelHowToWriteTheImagePrompt(t *testing.T) {
 		t.Fatalf("%d %s", response.StatusCode, text)
 	}
 	system := upstream.systemPrompt()
-	for _, want := range []string{"generate_image", "only when the person asks", "standalone", "whole conversation", "attached an image, describe", "jianzhi style", "paper-cut", "square", "portrait", "landscape"} {
+	for _, want := range []string{"generate_image", "only when the person asks", "standalone", "whole conversation", "attached an image, describe", "jianzhi style", "paper-cut", "square", "portrait", "landscape", "descriptive sentences, not a list of keywords", "Start with the main subject", "name the art style or medium", "how many of each thing", "Describe only what should be in the picture", "inside double quotes", "Leave out weights", "40 to 80 words", "plain white background", "An example of a good prompt"} {
 		if !strings.Contains(system, want) {
 			t.Errorf("system prompt lacks %q", want)
 		}
