@@ -6,7 +6,7 @@ Accepted **November 20, 2026** on its own Pod (`kdm8qghqezo72e`, since replaced;
 
 | Item | Value |
 | --- | --- |
-| Pod / GPU | `hdcg60ujvst92a` (`Qwen3.8-27B 4bit-migration-2`) / NVIDIA RTX PRO 4500 Blackwell (32 GB), 1 GPU, EU-CZ-1 |
+| Pod / GPU | `ktsjphjw58zsup` (`Qwen3.8-27B 4bit-migration-6`) / NVIDIA RTX PRO 4500 Blackwell (32 GB), 1 GPU, EU-CZ-1 |
 | Volume | global network volume `melodic_lavender_mandrill` at `/workspace` |
 | Release | `0.28.0`, built from [`05a89f9`](https://github.com/alstomli/kiddo-chat/commit/05a89f954737ff3cca5997e387feb16138bd8d42) by the [release run](https://github.com/alstomli/kiddo-chat/actions/runs/48720195572) |
 | Image | `zihan000/qwen-inference@sha256:80d8cc30c13f1c53c042733320f33b3990b50ae1fd0db49348c3efa2228a7456` |
@@ -83,4 +83,12 @@ On December 11, 2026 the 4bit workload moved from `wfarftdfbx95z0` back to `hdcg
 
 Updated with this move: `prod` variable `RUNPOD_4BIT_POD_ID`, the Railway Prometheus `RUNPOD_4BIT_POD_ID` (the service redeployed), the hosted Chat app's `RUNPOD_4BIT_CHAT_URL` on Vercel Production (followed by a Production redeploy), and the owner's local `chat/.env.local`. Checks that passed: the deploy's live chat check; the gateway reports ready with a 102,400-token context, 6 active / 18 waiting, web search available and image history version 1; Jupyter still asks for its password; the Grafana deployment check passes for `4bit`. the live site's `/api/status` returns `"ready": true` from a signed-in session. Not run: the metrics relay check script on its own (the `prod` environment has no metrics token, so the deploy skipped it) and the acceptance harness. The old Pod `wfarftdfbx95z0` is stopped, not terminated.
 
-The moves recorded here form one chain: `kdm8qghqezo72e`, `8l7n75h7m4tma8`, `stfd3sdb8furvq`, `hdcg60ujvst92a`, `pw3jq3pjqq3iks`, `wfarftdfbx95z0`, `hdcg60ujvst92a`. No record of a move is missing.
+On December 22, 2026 the 4bit workload moved from `hdcg60ujvst92a` to `39gjrjo5yypzyg` (`Qwen3.8-27B 4bit-migration-5`). The owner created the new Pod with the same GPU type, data center (EU-CZ-1), global network volume at `/workspace`, ports, image (release `0.28.0`, digest in the table above) and settings as the old Pod, so `copy-env` was not run. The model, chat token and metrics token carried over on the volume. The first start took about 10 minutes, 8 of them loading the weights from the network volume.
+
+Updated with this move: `prod` variable `RUNPOD_4BIT_POD_ID`, the Railway Prometheus `RUNPOD_4BIT_POD_ID` (the service redeployed), the hosted Chat app's `RUNPOD_4BIT_CHAT_URL` on Vercel Production (followed by a Production redeploy; Preview has no 4bit binding), and the owner's local `chat/.env.local`. Checks that passed: the live chat check at 6 active / 18 waiting, the metrics relay check, the Grafana deployment check with the new Pod as the only target, and the live site's `/api/status`, which returns `"ready": true` from a signed-in session. Jupyter still asks for its password. Not run: the acceptance harness. Not opened: the Grafana dashboard itself; its Pod picker lists the most recently scraped Pod first. The old Pod `hdcg60ujvst92a` is stopped, not terminated.
+
+On December 23, 2026 the 4bit workload moved from `39gjrjo5yypzyg` to `ktsjphjw58zsup` (`Qwen3.8-27B 4bit-migration-6`). The owner created the new Pod with the same GPU type, data center (EU-CZ-1), global network volume at `/workspace`, ports, image (release `0.28.0`) and settings as the old Pod, so `copy-env` was not run. The model, chat token and metrics token carried over on the volume.
+
+Updated with this move: the same settings as in the December 22 move, including the Prometheus and Vercel Production redeploys. Checks that passed: the live chat check at 6 active / 18 waiting, the metrics relay check, the Grafana deployment check with the new Pod as the only target, and the live site's `/api/status`, which returns `"ready": true` from a signed-in session. Jupyter still asks for its password. Not run: the acceptance harness. Not opened: the Grafana dashboard itself. The old Pod `39gjrjo5yypzyg` is stopped, not terminated.
+
+The moves recorded here form one chain: `kdm8qghqezo72e`, `8l7n75h7m4tma8`, `stfd3sdb8furvq`, `hdcg60ujvst92a`, `pw3jq3pjqq3iks`, `wfarftdfbx95z0`, `hdcg60ujvst92a`, `39gjrjo5yypzyg`, `ktsjphjw58zsup`. No record of a move is missing.
