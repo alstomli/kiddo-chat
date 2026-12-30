@@ -25,6 +25,10 @@ from urllib.parse import urlsplit
 import aiohttp
 
 WORKLOADS = {"short": (512, 128), "medium": (2048, 256), "long": (8192, 512)}
+# Multi-turn conversations: approximate first/later user and stand-in assistant lengths, exact forced output.
+MULTITURN = {"first_user": 1024, "later_user": 256, "assistant": 128, "output": 128}
+ENGINES = {"vllm": "vllm:", "hyperflare": "flare_"}
+LIMIT_LINES = {"a": (5, .1), "b": (10, .2)}
 METRICS = ("num_requests_running", "num_requests_waiting", "kv_cache_usage_perc",
            "gpu_cache_usage_perc", "num_preemptions_total", "prompt_tokens_total",
            "generation_tokens_total", "request_prefill_time_seconds_count",
@@ -53,6 +57,8 @@ class Config:
     runtime_fingerprint: str = "unknown"
     scenario_kind: str = "capacity"
     cache_namespace: str = "auto"
+    engine: str = "vllm"
+    turns: int = 6
 
     def validate(self):
         for key in ("duration", "wall_seconds", "request_deadline", "arrival_rate", "metrics_interval"):
@@ -65,7 +71,9 @@ class Config:
             raise ValueError("Only private loopback HTTP targets are allowed")
         if parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ("", "/"):
             raise ValueError("Target must be a credential-free loopback origin")
-        if self.workload not in (*WORKLOADS, "mixed") or not 1 <= self.concurrency <= 1024:
+        if self.engine not in ENGINES or not 1 <= self.turns <= 32:
+            raise ValueError("Invalid inference engine or turn count")
+        if self.workload not in (*WORKLOADS, "mixed", "multiturn") or not 1 <= self.concurrency <= 1024:
             raise ValueError("Invalid workload or concurrency (hard maximum 1024)")
         if not 1 <= self.max_backlog <= 1024 or self.duration <= 0 or self.wall_seconds <= 0:
             raise ValueError("Invalid queue or stage duration")
@@ -73,7 +81,11 @@ class Config:
             raise ValueError("Invalid arrival or deadline limit")
         if not self.name or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_." for c in self.name):
             raise ValueError("Name must be a safe filename component")
-        if self.scenario_kind not in ("capacity", "warmup", "natural_stop", "stagger", "sustained", "tuning"):
+        if (self.workload == "multiturn") != (self.scenario_kind == "multiturn"):
+            raise ValueError("The multiturn workload and scenario kind go together")
+        if self.workload == "multiturn" and (self.arrival_rate or not self.force_length):
+            raise ValueError("Multi-turn runs are closed-loop and forced-length")
+        if self.scenario_kind not in ("capacity", "warmup", "natural_stop", "stagger", "sustained", "tuning", "multiturn"):
             raise ValueError("Invalid scenario kind")
 
 
@@ -111,9 +123,10 @@ class Prompts:
     Unique random user prefixes and per-request engine cache salts prevent
     inter-request prefix-cache reuse. No corpus is persisted by the runner.
     """
-    def __init__(self, tokenizer, seed, size=2048):
+    def __init__(self, tokenizer, seed, size=2048, workloads=None, turns=6):
         self.seed, self.size = seed, size
-        self.items = {}
+        self.items, self.conversations = {}, []
+        workloads = tuple(WORKLOADS) if workloads is None else tuple(workloads)
         rng = random.Random(seed)
         words = ["river", "window", "garden", "planet", "yellow", "forest", "paper", "stone",
                  "silver", "cloud", "orange", "bridge", "candle", "simple", "number", "table"]
@@ -125,6 +138,8 @@ class Prompts:
         assert tokenizer.decode(suffix_ids, skip_special_tokens=False) == suffix
         self.template_suffix_sha256 = hashlib.sha256(suffix.encode()).hexdigest()
         for name, (length, output) in WORKLOADS.items():
+            if name not in workloads:
+                continue
             corpus = []
             for i in range(size):
                 # UUID-like prefix occurs in the first user-content block.
@@ -135,6 +150,23 @@ class Prompts:
                 assert len(ids) == length and ids[-len(suffix_ids):] == suffix_ids
                 corpus.append((ids, output))
             self.items[name] = corpus
+        if "multiturn" in workloads:
+            # Each turn re-sends the whole conversation, as a chat client does. The
+            # assistant turns are stand-in text, so reuse covers the earlier prompt only.
+            for _ in range(size):
+                messages, prompts, previous = [], [], []
+                for turn in range(turns):
+                    count = MULTITURN["later_user" if turn else "first_user"]
+                    text = " ".join(rng.choices(words, k=count))
+                    messages.append({"role":"user", "content":text if turn else f"{rng.getrandbits(128):032x} " + text})
+                    rendered = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True,
+                                                             enable_thinking=False)
+                    ids = tokenizer.encode(rendered, add_special_tokens=False)
+                    shared = next((i for i, (a, b) in enumerate(zip(ids, previous)) if a != b), min(len(ids), len(previous)))
+                    prompts.append((ids, MULTITURN["output"], shared))
+                    previous = ids
+                    messages.append({"role":"assistant", "content":" ".join(rng.choices(words, k=MULTITURN["assistant"]))})
+                self.conversations.append(prompts)
 
     def get(self, workload, request_id):
         ids, output = self.items[workload][request_id % self.size]
@@ -142,6 +174,11 @@ class Prompts:
         if request_id >= self.size:
             raise ValueError("Prompt pool exhausted; increase corpus size before timing")
         return ids, output
+
+    def turn(self, conversation, turn):
+        if conversation >= len(self.conversations):
+            raise ValueError("Conversation pool exhausted; increase corpus size before timing")
+        return self.conversations[conversation][turn]
 
 
 class Writer:
@@ -181,7 +218,7 @@ def aggregate(config, records, elapsed, peak_outstanding=0, peak_backlog=0, stop
     result["avg_tpot_definition"] = "Approximate streaming-derived (last content chunk - first content chunk)/(usage output tokens - 1); chunks may contain multiple tokens"
     for r in records:
         result["outcome_counts"][r["outcome"]] = result["outcome_counts"].get(r["outcome"], 0) + 1
-    for key in ("ttft_s", "e2e_s", "avg_tpot_s", "client_wait_s", "dispatch_lag_s", "chunk_gap_p95_s"):
+    for key in ("ttft_s", "e2e_s", "avg_tpot_s", "client_wait_s", "dispatch_lag_s", "chunk_gap_p95_s", "chunk_gap_max_s"):
         values = [r[key] for r in good if r.get(key) is not None]
         result[key] = {"p50": percentile(values, 50), "p95": percentile(values, 95), "p99": percentile(values, 99)}
     result["chat_slo_pass"] = (stopped is None and config.scenario_kind == "capacity" and config.force_length
@@ -189,6 +226,27 @@ def aggregate(config, records, elapsed, peak_outstanding=0, peak_backlog=0, stop
                                and result["ttft_s"]["p95"] is not None and result["ttft_s"]["p95"] <= 5
                                and result["avg_tpot_s"]["p95"] is not None and result["avg_tpot_s"]["p95"] <= .1)
     result["chat_slo_provisional"] = len(records) < 100
+    # Limit lines: p95 TTFT and approximate p95 TPOT ceilings, success at least 99%.
+    for line, (ttft, tpot) in LIMIT_LINES.items():
+        result[f"limit_line_{line}_pass"] = bool(
+            stopped is None and config.force_length and not config.arrival_rate and result["success_rate"] >= .99
+            and result["ttft_s"]["p95"] is not None and result["ttft_s"]["p95"] <= ttft
+            and result["avg_tpot_s"]["p95"] is not None and result["avg_tpot_s"]["p95"] <= tpot)
+    by_workload = {}
+    for name in sorted({r["workload"] for r in good if r.get("workload")}):
+        rows = [r for r in good if r.get("workload") == name]
+        by_workload[name] = {"successful": len(rows), **{key: {"p50": percentile(v, 50), "p95": percentile(v, 95), "max": max(v, default=None)}
+                             for key in ("ttft_s", "avg_tpot_s", "chunk_gap_max_s")
+                             for v in [[r[key] for r in rows if r.get(key) is not None]]}}
+    result["by_workload"] = by_workload
+    if config.workload == "multiturn":
+        result["by_turn"] = {}
+        for turn in sorted({r["turn"] for r in good}):
+            rows = [r for r in good if r["turn"] == turn]
+            result["by_turn"][str(turn)] = {
+                "successful": len(rows), "prompt_tokens_p50": percentile([r["prompt_tokens"] for r in rows], 50),
+                "shared_prefix_tokens_p50": percentile([r["shared_prefix_tokens"] for r in rows], 50),
+                "ttft_s": {"p50": percentile([r["ttft_s"] for r in rows], 50), "p95": percentile([r["ttft_s"] for r in rows], 95)}}
     return result
 
 
@@ -196,7 +254,7 @@ def completed_scenario_matches(summary, expected, cache_namespace):
     """Reuse only complete, successful evidence from the exact same experiment."""
     keys = ("model", "workload", "concurrency", "duration", "request_deadline", "max_requests",
             "arrival_rate", "max_backlog", "seed", "force_length", "max_num_seqs",
-            "max_num_batched_tokens", "runtime_fingerprint", "scenario_kind")
+            "max_num_batched_tokens", "runtime_fingerprint", "scenario_kind", "engine", "turns")
     previous = summary.get("config", {})
     return (all(previous.get(key) == getattr(expected, key) for key in keys)
             and summary.get("all_outcomes_accounted") is True and not summary.get("stopped")
@@ -214,7 +272,7 @@ class Runner:
         self.outstanding = self.peak_outstanding = self.peak_backlog = 0
         self.stop = asyncio.Event()
         self.stop_reason = None
-        self.next_id = 0
+        self.next_id = self.next_conversation = 0
         self.rng = random.Random(config.seed)
         self.cache_namespace = uuid.uuid4().hex if config.cache_namespace == "auto" else config.cache_namespace
         self.arrival_schedule = arrival_schedule
@@ -260,7 +318,12 @@ class Runner:
         gaps, usage, finished, done = [], None, False, False
         try:
             async with asyncio.timeout_at(deadline):
-                ids, output = self.prompts.get(row["workload"], row["id"])
+                if row["workload"] == "multiturn":
+                    ids, output, row["shared_prefix_tokens"] = self.prompts.turn(row["conversation"], row["turn"])
+                    salt = f"conversation-{row['conversation']}"
+                else:
+                    ids, output = self.prompts.get(row["workload"], row["id"])
+                    salt = row["id"]
                 row.update(requested_prompt_tokens=len(ids), requested_output_tokens=output,
                            submitted_s=time.monotonic() - self.started)
                 row["client_wait_s"] = row["submitted_s"] - row["scheduled_s"]
@@ -271,8 +334,9 @@ class Runner:
                 payload = {"model": self.config.model, "prompt": ids, "max_tokens": output,
                            "temperature": 0, "seed": self.config.seed + row["id"], "stream": True,
                            "stream_options": {"include_usage": True}, "ignore_eos": self.config.force_length,
-                           "cache_salt": hashlib.sha256(f"{self.cache_namespace}/{self.config.seed}/{self.config.name}/{row['id']}".encode()).hexdigest()}
-                if self.config.force_length:
+                           "cache_salt": hashlib.sha256(f"{self.cache_namespace}/{self.config.seed}/{self.config.name}/{salt}".encode()).hexdigest()}
+                if self.config.force_length and self.config.engine == "vllm":
+                    # Hyperflare has no min_tokens; ignore_eos with max_tokens already fixes the length.
                     payload["min_tokens"] = output
                 self.outstanding += 1
                 self.peak_outstanding = max(self.peak_outstanding, self.outstanding)
@@ -347,6 +411,7 @@ class Runner:
                                  if first is not None and last is not None and row.get("completion_tokens", 0) > 1 else None)
             row["chunk_count"] = len(gaps) + (1 if first is not None else 0)
             row["chunk_gap_p95_s"] = percentile(gaps, 95)
+            row["chunk_gap_max_s"] = max(gaps, default=None)
             self.record(row)
 
     async def metrics(self, session):
@@ -372,8 +437,9 @@ class Runner:
                             parts = line.rsplit(" ", 1)
                             if len(parts) != 2:
                                 continue
+                            prefix = ENGINES[self.config.engine]
                             name = parts[0].split("{", 1)[0].removeprefix("vllm:")
-                            if parts[0].startswith('vllm:'):
+                            if parts[0].startswith(prefix) and "_bucket{" not in parts[0]:
                                 number = float(parts[1])
                                 if math.isfinite(number):
                                     sample.setdefault('prometheus', {})[parts[0]] = number
@@ -427,6 +493,18 @@ class Runner:
                 return
             row = self.new_row(time.monotonic())
             await self.request(session, row)
+
+    async def conversation_worker(self, session):
+        while not self.stop.is_set() and time.monotonic() < self.arrivals_end:
+            conversation, self.next_conversation = self.next_conversation, self.next_conversation + 1
+            for turn in range(self.config.turns):
+                if self.stop.is_set() or (self.config.max_requests and self.next_id >= self.config.max_requests):
+                    return
+                row = self.new_row(time.monotonic(), workload="multiturn")
+                row.update(conversation=conversation, turn=turn)
+                await self.request(session, row)
+                if row["outcome"] != "success":
+                    break
 
     async def open_worker(self, session):
         while True:
@@ -499,7 +577,8 @@ class Runner:
                     await self.queue.put(None)
                 await asyncio.gather(*workers)
             else:
-                workers = [asyncio.create_task(self.closed_worker(session)) for _ in range(self.config.concurrency)]
+                worker = self.conversation_worker if self.config.workload == "multiturn" else self.closed_worker
+                workers = [asyncio.create_task(worker(session)) for _ in range(self.config.concurrency)]
                 self.tasks.update(workers)
                 await asyncio.gather(*workers)
         async with aiohttp.ClientSession(timeout=timeout, connector=connector, trust_env=False) as session:
@@ -539,7 +618,9 @@ class Runner:
             result['frozen_arrival_replay'] = self.arrival_schedule is not None
             result['planned_arrivals'] = len(self.arrival_schedule) if self.arrival_schedule is not None else None
             result['arrival_replay_complete'] = (self.arrival_schedule is None or self.next_id == len(self.arrival_schedule))
-            result["cache_isolation"] = "unique session/scenario/request prefix-cache salts plus unique early prompt prefixes"
+            result["cache_isolation"] = ("unique session/scenario/conversation prefix-cache salts; turns of one conversation share a salt"
+                                         if self.config.workload == "multiturn" else
+                                         "unique session/scenario/request prefix-cache salts plus unique early prompt prefixes")
             result["cache_namespace"] = self.cache_namespace
             result["all_outcomes_accounted"] = self.next_id == len(self.records)
             result["scheduled_arrival_span_s"] = max((r["scheduled_s"] for r in self.records), default=0)
@@ -576,20 +657,29 @@ def analyze(root):
                 knee[workload] = min(r["config"]["concurrency"] for r in eligible if r["output_tokens_s"] >= .95 * peak)
         short = {r["config"]["concurrency"] for r in measured if r["config"]["workload"] == "short" and r["chat_slo_pass"]}
         medium = {r["config"]["concurrency"] for r in measured if r["config"]["workload"] == "medium" and r["chat_slo_pass"]}
-        group_results[group] = {"knee":knee, "chat_capacity":max(short & medium) if short & medium else None}
+        lines = {}
+        for line in LIMIT_LINES:
+            passing = {w: {r["config"]["concurrency"] for r in measured if r["config"]["workload"] == w
+                           and r.get(f"limit_line_{line}_pass")} for w in WORKLOADS}
+            both = passing["short"] & passing["medium"]
+            lines[line] = {**{w: max(v) if v else None for w, v in passing.items()},
+                           "short_and_medium": max(both) if both else None}
+        group_results[group] = {"knee":knee, "chat_capacity":max(short & medium) if short & medium else None,
+                                "limit_lines":lines}
     only = next(iter(group_results.values())) if len(group_results) == 1 else {"knee":{}, "chat_capacity":None}
     result = {"scenarios": rows, **only, "configuration_groups":group_results,
               "scope": "Private base-text vLLM; forced-length synthetic; public gateway capacity excluded"}
     (Path(root) / "analysis.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     with (Path(root) / "aggregate.csv").open("w", newline="", encoding="utf-8") as output:
         fields = ["name", "workload", "concurrency", "arrival_rate", "outcomes", "success_rate", "output_tokens_s",
-                  "completed_requests_s", "ttft_p95_s", "tpot_p95_s", "e2e_p95_s", "chat_slo_pass"]
+                  "completed_requests_s", "ttft_p95_s", "tpot_p95_s", "e2e_p95_s", "chat_slo_pass", "limit_line_a_pass", "limit_line_b_pass"]
         writer = csv.DictWriter(output, fieldnames=fields)
         writer.writeheader()
         for r in rows:
             writer.writerow({**{k: r["config"][k] for k in fields[:4]}, **{k:r[k] for k in fields[4:8]},
                              "ttft_p95_s":r["ttft_s"]["p95"], "tpot_p95_s":r["avg_tpot_s"]["p95"],
-                             "e2e_p95_s":r["e2e_s"]["p95"], "chat_slo_pass":r["chat_slo_pass"]})
+                             "e2e_p95_s":r["e2e_s"]["p95"], "chat_slo_pass":r["chat_slo_pass"],
+                             "limit_line_a_pass":r.get("limit_line_a_pass"), "limit_line_b_pass":r.get("limit_line_b_pass")})
     return result
 
 
@@ -602,7 +692,8 @@ async def main_async(args):
     config = Config(**{key:getattr(args, key) for key in Config.__dataclass_fields__})
     config.validate()
     tokenizer = AutoTokenizer.from_pretrained(args.tokenizer, local_files_only=True, trust_remote_code=False)
-    prompts = Prompts(tokenizer, config.seed, args.corpus_size)
+    workloads = tuple(WORKLOADS) if config.workload == "mixed" else (config.workload,)
+    prompts = Prompts(tokenizer, config.seed, args.corpus_size, workloads, config.turns)
     writer = Writer(args.output, config)
     runner = Runner(config, prompts, writer, api_key=os.getenv("VLLM_API_KEY"))
     loop = asyncio.get_running_loop()
@@ -622,7 +713,7 @@ def parser():
     p.add_argument("--analyze", action="store_true")
     p.add_argument("--output", type=Path, default=Path("benchmark-results/capacity"))
     p.add_argument("--tokenizer", default="/workspace/qwen-4bit/model")
-    p.add_argument("--corpus-size", type=int, default=2048)
+    p.add_argument("--corpus-size", type=int, default=2048, help="Prompts per workload, or conversations for multiturn")
     for key, field in Config.__dataclass_fields__.items():
         if key == "force_length":
             p.add_argument("--natural-stop", dest=key, action="store_false", default=True)

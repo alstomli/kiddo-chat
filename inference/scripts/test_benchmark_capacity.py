@@ -19,6 +19,9 @@ class Prompts:
     def get(self, workload, request_id):
         return [10, 11, 12], 4
 
+    def turn(self, conversation, turn):
+        return [10, 11, 12], 4, 2 if turn else 0
+
 
 class CapacityTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -28,7 +31,7 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
         self.delay, self.behavior, self.slow_first = .015, "ok", False
         self.slow_ended = None
         self.case_number = 0
-        self.salts = []
+        self.salts, self.payloads = [], []
         app = web.Application()
         app.router.add_post("/v1/completions", self.respond)
         app.router.add_get("/metrics", lambda _: web.Response(text="vllm:num_requests_running 1\nvllm:kv_cache_usage_perc 0.2\n"))
@@ -49,6 +52,7 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
         try:
             payload = await request.json()
             self.salts.append(payload.get('cache_salt'))
+            self.payloads.append(payload)
             if self.behavior == "http":
                 return web.Response(status=503, text="private-error-body-never-persist")
             response = web.StreamResponse(headers={"Content-Type":"text/event-stream"})
@@ -200,6 +204,60 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(decoder.feed(b"data: one\ndata: two\n\n"), ["one\ntwo"])
         with self.assertRaises(ValueError):
             decoder.feed(b"x" * (2 * 1024 * 1024 + 1))
+
+    async def test_hyperflare_requests_omit_min_tokens_and_keep_forced_length(self):
+        await self.run_case(concurrency=1, max_requests=2)
+        self.assertTrue(all(p["min_tokens"] == 4 and p["ignore_eos"] for p in self.payloads))
+        self.payloads.clear()
+        result, _ = await self.run_case(concurrency=1, max_requests=2, engine="hyperflare")
+        self.assertEqual(result["successful"], 2)
+        self.assertTrue(all("min_tokens" not in p and p["ignore_eos"] and p["max_tokens"] == 4 for p in self.payloads))
+
+    async def test_multiturn_runs_turns_in_order_and_shares_one_salt_per_conversation(self):
+        result, runner = await self.run_case(concurrency=2, max_requests=12, workload="multiturn",
+                                             scenario_kind="multiturn", turns=3)
+        self.assertEqual(result["successful"], 12)
+        self.assertEqual(len(set(self.salts)), 4)
+        for conversation in range(4):
+            rows = [r for r in runner.records if r["conversation"] == conversation]
+            self.assertEqual([r["turn"] for r in rows], [0, 1, 2])
+            self.assertTrue(all(a["ended_s"] <= b["submitted_s"] for a, b in zip(rows, rows[1:])))
+        self.assertEqual(result["by_turn"]["0"]["shared_prefix_tokens_p50"], 0)
+        self.assertEqual(result["by_turn"]["2"]["shared_prefix_tokens_p50"], 2)
+        self.assertEqual(result["by_turn"]["1"]["successful"], 4)
+
+    def test_multiturn_is_closed_loop_and_needs_its_scenario_kind(self):
+        for config in (capacity.Config(workload="multiturn"), capacity.Config(scenario_kind="multiturn"),
+                       capacity.Config(workload="multiturn", scenario_kind="multiturn", arrival_rate=1),
+                       capacity.Config(engine="other")):
+            with self.assertRaises(ValueError):
+                config.validate()
+
+    def test_limit_lines_use_p95_ttft_and_tpot(self):
+        config = capacity.Config()
+        def rows(ttft, tpot):
+            return [{"outcome":"success", "workload":"medium", "completion_tokens":128, "ttft_s":ttft,
+                     "e2e_s":4, "avg_tpot_s":tpot} for _ in range(20)]
+        both = capacity.aggregate(config, rows(4, .09), 10)
+        self.assertTrue(both["limit_line_a_pass"] and both["limit_line_b_pass"])
+        only_b = capacity.aggregate(config, rows(8, .15), 10)
+        self.assertFalse(only_b["limit_line_a_pass"])
+        self.assertTrue(only_b["limit_line_b_pass"])
+        self.assertFalse(capacity.aggregate(config, rows(11, .05), 10)["limit_line_b_pass"])
+        self.assertFalse(capacity.aggregate(config, rows(1, .25), 10)["limit_line_b_pass"])
+        failed = capacity.aggregate(config, rows(1, .05) + [{"outcome":"deadline"}], 10)
+        self.assertFalse(failed["limit_line_a_pass"])
+        self.assertEqual(both["by_workload"]["medium"]["successful"], 20)
+
+    def test_analysis_reports_highest_passing_concurrency_per_limit_line(self):
+        for workload, c, ttft in [("short", 4, 1), ("medium", 4, 1), ("short", 8, 1), ("medium", 8, 7)]:
+            config = capacity.Config(name=f"{workload}-c{c}", workload=workload, concurrency=c)
+            rows = [{"outcome":"success", "workload":workload, "completion_tokens":128, "ttft_s":ttft,
+                     "e2e_s":4, "avg_tpot_s":.03} for _ in range(100)]
+            (Path(self.tmp.name) / (config.name + ".summary.json")).write_text(json.dumps(capacity.aggregate(config, rows, 10)))
+        lines = capacity.analyze(self.tmp.name)["limit_lines"]
+        self.assertEqual(lines["a"], {"short":8, "medium":4, "long":None, "short_and_medium":4})
+        self.assertEqual(lines["b"]["short_and_medium"], 8)
 
     def test_slo_requires_all_outcomes_and_100_requests(self):
         config = capacity.Config()
