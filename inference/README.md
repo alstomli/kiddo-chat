@@ -51,6 +51,11 @@ open-loop arrivals, exact token accounting, and partial reports. It requires an
 exclusive maintenance window and independently verified restoration. Its results
 are separate from public gateway admission limits.
 
+The [Hyperflare and vLLM trial setup](docs/HYPERFLARE-TRIAL.md) records how a
+second inference engine, Hyperflare, and vLLM were each brought up on NVFP4
+weights on a trial Pod. It measured no speed or capacity and changes nothing
+about the `4bit` profile.
+
 ## Prepare the inference image
 
 Build a new immutable **x86-64 Linux** image using **Build and publish release**;
