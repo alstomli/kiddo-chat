@@ -164,7 +164,7 @@ the chat and startup tests remain under `scripts/` and run in the inference imag
 
 - The manual test reported FlashInfer CUDA toolkit warnings and fallback sampling. Image CUDA compatibility and kernel behavior need validation on the GPU.
 - Model weights live on the network volume, but image dependencies live in the container image; backing up project files and long-lived data separately remains necessary.
-- The launcher defaults to `MAX_NUM_SEQS=2` and accepts 2 through 8, deriving decode-graph capture sizes from it. Without explicit chat overrides the gateway admits `MAX_NUM_SEQS` active and three times that many waiting requests; explicit admission may be set lower, but never above the engine setting. Validate long-context KV-cache pressure, preemption, throughput and latency on the GPU; two simultaneous maximum-length requests are not guaranteed to fit.
+- The launcher defaults to `MAX_NUM_SEQS=2` and accepts any integer of 2 or more, deriving decode-graph capture sizes from it. The chat gateway and the deploy script still accept only 2 through 8, so a higher value starts only with chat off. Without explicit chat overrides the gateway admits `MAX_NUM_SEQS` active and three times that many waiting requests; explicit admission may be set lower, but never above the engine setting. Validate long-context KV-cache pressure, preemption, throughput and latency on the GPU; two simultaneous maximum-length requests are not guaranteed to fit.
 
 ## Per-request chat limits
 
