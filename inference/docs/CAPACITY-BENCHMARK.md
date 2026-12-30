@@ -75,6 +75,26 @@ success at least 99%, p95 TTFT at most 5 s, and approximate p95 TPOT at most 100
 Smaller samples are provisional. A largest passing value is a tested lower bound
 unless a failing boundary was observed.
 
+`--engine hyperflare` targets a Hyperflare server instead of vLLM: it leaves out
+`min_tokens`, which Hyperflare does not have (`ignore_eos` with `max_tokens`
+already fixes the length), and samples `flare_` metrics. Everything else,
+including exact token accounting, is the same.
+
+`--workload multiturn --scenario-kind multiturn` runs closed-loop conversations
+of `--turns` turns (default 6). Each turn re-sends the whole conversation, about
+1,024 tokens for the first user message and 256 for later ones, and forces 128
+output tokens. Assistant turns in the history are stand-in text, so reuse covers
+the previous prompt only. Turns of one conversation share a `cache_salt`;
+conversations do not. `--corpus-size` is then the number of conversations. The
+summary adds TTFT and shared-prefix length per turn.
+
+Every summary also reports two limit lines, each needing success of at least
+99%: line A is p95 TTFT at most 5 s and approximate p95 TPOT at most 100 ms;
+line B is 10 s and 200 ms. Unlike the chat capacity rule they do not require 100
+outcomes. Analysis reports the highest passing concurrency per line. Summaries
+break TTFT, TPOT and the largest chunk gap down by workload, which shows what a
+long prompt in a mixed run does to the other streams.
+
 Before any exclusive live test, capture exact original configuration privately,
 verify an independent external restoration watchdog, and reserve recovery time.
 The deployment launcher supervises vLLM: killing its model child stops all
