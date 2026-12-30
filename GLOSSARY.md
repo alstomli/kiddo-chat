@@ -24,6 +24,10 @@ Prometheus and Grafana together, watching the Pod.
 
 ### Models
 
+**Inference engine**:
+The software on a Pod that loads the weights and generates text: vLLM today. The gateway is not part of it.
+_Avoid_: engine (alone), serving engine, runtime, model server
+
 **Profile**:
 The named serving configuration of the model: `4bit`, the only one. It has its own Pod, alias and limits.
 _Avoid_: backend, variant, mode, engine
