@@ -15,10 +15,10 @@ mapped bytes round down to whole native chunks. Launch fails if the projected
 allocation would leave less than 32 GiB cgroup RAM or 8 GiB shared memory.
 
 Decode graphs use compilation mode zero, `FULL_DECODE_ONLY`, and capture
-sizes derived from `MAX_NUM_SEQS` (2–8): the powers of two below it, then the
+sizes derived from `MAX_NUM_SEQS` (2 or more): the powers of two below it, then the
 concurrency itself, so two sequences capture `[1,2]`, six capture `[1,2,4,6]`
 and eight capture `[1,2,4,8]`. Intermediate active sizes pad to the next captured bucket; eight is not a request to capture every size. They require zero CPU **weight** offload; a
-concurrency outside 2–8 refuses startup. Eager prefill remains available through native dispatch.
+concurrency below 2 refuses startup. Eager prefill remains available through native dispatch.
 The settings do not override the GPU cache byte budget, batched-token budget,
 context length, vision allocations, or gateway admission limits.
 

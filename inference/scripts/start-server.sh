@@ -12,7 +12,7 @@ export PATH="$CUDA_HOME/bin:$PATH"
 }
 export MAX_MODEL_LEN="${MAX_MODEL_LEN:-102400}"
 export MAX_NUM_SEQS="${MAX_NUM_SEQS-2}"
-[[ "$MAX_NUM_SEQS" =~ ^[2-8]$ ]] || { echo 'MAX_NUM_SEQS must be an integer from 2 through 8.' >&2; exit 1; }
+[[ "$MAX_NUM_SEQS" =~ ^([2-9]|[1-9][0-9]+)$ ]] || { echo 'MAX_NUM_SEQS must be an integer of 2 or more.' >&2; exit 1; }
 mountpoint -q /workspace || { echo '/workspace must be the attached persistent volume.' >&2; exit 1; }
 export MODEL_ID="$QWEN_4BIT_ROOT/model"
 export SERVED_MODEL_NAME="${SERVED_MODEL_NAME:-qwen-4bit}"

@@ -359,9 +359,10 @@ def hf_hub_download(model_id, filename, revision, local_dir):
         self.assertNotIn('--enable-lora', args)
         self.assertEqual(json.loads(args[args.index('--limit-mm-per-prompt') + 1]), {'image': 1, 'video': 0})
 
-    def test_every_concurrency_from_two_to_eight_derives_its_decode_capture_sizes(self):
+    def test_concurrency_from_two_upward_derives_its_decode_capture_sizes(self):
         expected = {2: [1, 2], 3: [1, 2, 3], 4: [1, 2, 4], 5: [1, 2, 4, 5],
-                    6: [1, 2, 4, 6], 7: [1, 2, 4, 7], 8: [1, 2, 4, 8]}
+                    6: [1, 2, 4, 6], 7: [1, 2, 4, 7], 8: [1, 2, 4, 8],
+                    9: [1, 2, 4, 8, 9], 10: [1, 2, 4, 8, 10], 64: [1, 2, 4, 8, 16, 32, 64]}
         for sequences, captures in expected.items():
             with self.subTest(sequences=sequences):
                 args = self.engine_args(MAX_NUM_SEQS=str(sequences), CUDA_DECODE_GRAPHS='true')
@@ -369,14 +370,14 @@ def hf_hub_download(model_id, filename, revision, local_dir):
                 self.assertEqual(json.loads(args[args.index('--compilation-config') + 1]),
                                  {'mode': 0, 'cudagraph_mode': 'FULL_DECODE_ONLY', 'cudagraph_capture_sizes': captures})
 
-    def test_concurrency_outside_two_to_eight_refuses_start(self):
+    def test_concurrency_below_two_or_malformed_refuses_start(self):
         for graphs in ('false', 'true'):
-            for sequences in ('0', '1', '9', '08', ' 4', '4x', ''):
+            for sequences in ('0', '1', '08', '010', ' 4', '4x', '-4', ''):
                 with self.subTest(graphs=graphs, sequences=sequences):
                     self.start(MAX_NUM_SEQS=sequences, CUDA_DECODE_GRAPHS=graphs)
                     output = self.process.communicate(timeout=10)[0]
                     self.assertEqual(self.process.returncode, 1)
-                    self.assertIn('MAX_NUM_SEQS must be an integer from 2 through 8', output)
+                    self.assertIn('MAX_NUM_SEQS must be an integer of 2 or more', output)
                     self.closed(8000)
 
     def test_invalid_native_capacity_fails_closed(self):
