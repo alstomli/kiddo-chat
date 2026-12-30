@@ -56,6 +56,10 @@ second inference engine, Hyperflare, and vLLM were each brought up on NVFP4
 weights on a trial Pod. It measured no speed or capacity and changes nothing
 about the `4bit` profile.
 
+The [Hyperflare and vLLM load test](docs/HYPERFLARE-LOAD-TEST.md) compares the
+two inference engines under load on that trial Pod, without speculation: a
+concurrency ladder, multi-turn conversations, long prompts and a sustained run.
+
 ## Prepare the inference image
 
 Build a new immutable **x86-64 Linux** image using **Build and publish release**;
