@@ -32,6 +32,7 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
         self.slow_ended = None
         self.case_number = 0
         self.salts, self.payloads = [], []
+        self.timings, self.finish = None, "length"
         app = web.Application()
         app.router.add_post("/v1/completions", self.respond)
         app.router.add_get("/metrics", lambda _: web.Response(text="vllm:num_requests_running 1\nvllm:kv_cache_usage_perc 0.2\n"))
@@ -62,9 +63,12 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
             if self.behavior == "sse_error":
                 await response.write(b'data: {"error":{"message":"secret-value"}}\n\n')
             else:
+                usage = {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4}}
+                if self.timings:
+                    usage["timings"] = self.timings
                 frames = [json.dumps({"choices":[{"text":"private-output-\u96ea", "finish_reason":None}]}),
-                          json.dumps({"choices":[{"text":"second-chunk", "finish_reason":"length"}]}),
-                          json.dumps({"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4}}), "[DONE]"]
+                          json.dumps({"choices":[{"text":"second-chunk", "finish_reason":self.finish}]}),
+                          json.dumps(usage), "[DONE]"]
                 if self.behavior == "missing_usage":
                     frames.pop(2)
                 if self.behavior == "truncated":
@@ -226,6 +230,80 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["by_turn"]["2"]["shared_prefix_tokens_p50"], 2)
         self.assertEqual(result["by_turn"]["1"]["successful"], 4)
 
+    async def test_real_text_stops_naturally_and_sends_the_sampling_settings(self):
+        self.finish = "stop"
+        result, runner = await self.run_case(concurrency=1, max_requests=3, workload="chat", force_length=False,
+                                             scenario_kind="speculation", temperature=.7, top_p=.95, top_k=20)
+        self.assertEqual(result["successful"], 3)
+        for p in self.payloads:
+            self.assertFalse(p["ignore_eos"])
+            self.assertNotIn("min_tokens", p)
+            self.assertEqual((p["temperature"], p["top_p"], p["top_k"]), (.7, .95, 20))
+        self.assertEqual(result["finish_reasons"], {"stop": 3})
+        self.assertEqual(result["completion_tokens"]["p50"], 4)
+        self.assertGreater(result["decode_tokens_s"]["p50"], 0)
+        self.assertTrue(result["limit_line_a_pass"])
+        self.assertIsNone(result["speculation"])
+        self.assertEqual(len(set(self.salts)), 3)
+        self.assertTrue(result["cache_isolation"].startswith("unique session/scenario/request"))
+        self.payloads.clear()
+        await self.run_case(concurrency=1, max_requests=1)
+        self.assertEqual(self.payloads[0]["temperature"], 0)
+        self.assertTrue("top_p" not in self.payloads[0] and "top_k" not in self.payloads[0])
+
+    async def test_draft_acceptance_comes_from_request_timings(self):
+        self.timings = {"predicted_n": 4, "draft_n": 10, "draft_n_accepted": 7}
+        result, runner = await self.run_case(concurrency=1, max_requests=4, engine="hyperflare")
+        self.assertEqual(result["speculation"], {"source": "request timings", "requests_reporting": 4,
+                                                 "draft_tokens": 40, "accepted_draft_tokens": 28, "acceptance_rate": .7})
+        self.assertTrue(all(r["draft_tokens"] == 10 for r in runner.records))
+
+    def test_draft_acceptance_comes_from_engine_counters_when_requests_do_not_report_it(self):
+        first = {'vllm:spec_decode_num_draft_tokens_total{model_name="m"}': 100.0,
+                 'vllm:spec_decode_num_accepted_tokens_total{model_name="m"}': 60.0,
+                 'vllm:spec_decode_num_accepted_tokens_per_pos_total{position="0"}': 60.0,
+                 'vllm:generation_tokens_total{model_name="m"}': 5.0}
+        last = {**first, 'vllm:spec_decode_num_draft_tokens_total{model_name="m"}': 300.0,
+                'vllm:spec_decode_num_accepted_tokens_total{model_name="m"}': 210.0,
+                'vllm:spec_decode_num_accepted_tokens_per_pos_total{position="0"}': 210.0,
+                'vllm:generation_tokens_total{model_name="m"}': 900.0}
+        deltas, summary = capacity.speculation_from_counters(first, last)
+        self.assertEqual(summary, {"source": "engine counters", "draft_tokens": 200.0,
+                                   "accepted_draft_tokens": 150.0, "acceptance_rate": .75})
+        self.assertEqual(len(deltas), 3)
+        self.assertEqual(capacity.speculation_from_counters(first, first), ({}, None))
+        flare = {'flare_speculative_drafts_total{depth="7"}': 9.0}
+        deltas, summary = capacity.speculation_from_counters({'flare_speculative_drafts_total{depth="7"}': 1.0}, flare)
+        self.assertEqual((deltas, summary), ({'flare_speculative_drafts_total{depth="7"}': 8.0}, None))
+
+    def test_real_text_prompts_are_real_sentences_seeded_and_never_forced(self):
+        class Tokenizer:
+            def apply_chat_template(self, messages, **_):
+                return "<user>" + messages[-1]["content"] + "<assistant>"
+            def encode(self, text, **_):
+                return [ord(c) for c in text]
+            def decode(self, ids, **_):
+                return "".join(chr(i) for i in ids)
+        texts = {}
+        for name in capacity.REAL_TEXT:
+            prompts = capacity.Prompts(Tokenizer(), 7, size=40, workloads=(name,))
+            again = capacity.Prompts(Tokenizer(), 7, size=40, workloads=(name,))
+            self.assertEqual(prompts.items, again.items)
+            self.assertEqual(list(prompts.items), [name])
+            texts[name] = [Tokenizer().decode(ids) for ids, output in prompts.items[name]]
+            self.assertTrue(all(output == capacity.REAL_TEXT[name] for _, output in prompts.items[name]))
+            self.assertTrue(all(t.startswith("<user>") and t.endswith("<assistant>") and "{" not in t for t in texts[name]))
+            self.assertGreater(len(set(texts[name])), 20)
+        self.assertTrue(all(len(t.split()) > 500 for t in texts["summary"]))
+        self.assertNotEqual(capacity.Prompts(Tokenizer(), 8, size=40, workloads=("chat",)).items["chat"],
+                            capacity.Prompts(Tokenizer(), 7, size=40, workloads=("chat",)).items["chat"])
+        for config in (capacity.Config(workload="chat"), capacity.Config(workload="code", force_length=False, arrival_rate=1),
+                       capacity.Config(temperature=3), capacity.Config(top_p=0), capacity.Config(top_k=-1)):
+            with self.assertRaises(ValueError):
+                config.validate()
+        args = capacity.parser().parse_args(["--workload", "summary", "--natural-stop", "--temperature", ".7"])
+        self.assertEqual((args.workload, args.force_length, args.temperature), ("summary", False, .7))
+
     def test_multiturn_is_closed_loop_and_needs_its_scenario_kind(self):
         for config in (capacity.Config(workload="multiturn"), capacity.Config(scenario_kind="multiturn"),
                        capacity.Config(workload="multiturn", scenario_kind="multiturn", arrival_rate=1),
@@ -310,7 +388,7 @@ class CapacityTests(unittest.IsolatedAsyncioTestCase):
                    'cache_isolation':'unique session/scenario/request prefix-cache salts'}
         self.assertTrue(capacity.completed_scenario_matches(summary,config,'session-one'))
         for key,value in [('max_num_seqs',256),('max_num_batched_tokens',8192),('runtime_fingerprint','other'),
-                          ('force_length',False),('concurrency',2),('duration',61)]:
+                          ('force_length',False),('concurrency',2),('duration',61),('temperature',.7)]:
             changed=json.loads(json.dumps(summary));changed['config'][key]=value
             self.assertFalse(capacity.completed_scenario_matches(changed,config,'session-one'))
         for key,value in [('all_outcomes_accounted',False),('stopped','stage_wall_deadline'),('successful',99),
