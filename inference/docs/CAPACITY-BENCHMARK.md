@@ -95,6 +95,46 @@ outcomes. Analysis reports the highest passing concurrency per line. Summaries
 break TTFT, TPOT and the largest chunk gap down by workload, which shows what a
 long prompt in a mixed run does to the other streams.
 
+## Real-text workloads for speculative decoding
+
+Speculative decoding is only faster when the next tokens can be guessed. Random
+words and forced length cannot show that, so three more workloads send ordinary
+English and let the reply end by itself: `chat` (explain a topic), `code` (write
+a small function) and `summary` (shorten about 800 words of notes). The text is
+in `scripts/benchmark_real_text.py`, written for this benchmark; copy that file
+next to the runner. Each reply is capped at 512 tokens.
+
+```sh
+python3 scripts/benchmark-capacity.py --name chat-c4-spec \
+  --workload chat --natural-stop --scenario-kind speculation \
+  --temperature 0.7 --top-p 0.95 --top-k 20 --concurrency 4 \
+  --duration 120 --wall-seconds 300 --output benchmark-results/speculation
+```
+
+These workloads need `--natural-stop` and run closed-loop only. `--temperature`
+(default 0), `--top-p` and `--top-k` apply to every workload; the last two are
+sent only when set, so both inference engines can be given the same sampling.
+Prompts are picked with the seed and can repeat within a run, so the per-request
+`cache_salt` alone keeps one request from reusing another's prefix.
+
+Reply lengths differ between runs, so compare speed per request, not requests
+per second. The summary adds:
+
+- `decode_tokens_s`: each request's output tokens per second after its first
+  chunk (p5, p50, p95). This is what one user sees.
+- `completion_tokens` and `finish_reasons`: how long replies were and how many
+  hit the cap.
+- `speculation`: draft tokens offered, draft tokens kept and their ratio. It
+  comes from each request's `timings` when the inference engine sends them
+  (Hyperflare), otherwise from the change in vLLM's `spec_decode` counters over
+  the run. It is `null` when neither reported anything.
+- `speculation_counters`: the change in every engine counter whose name
+  mentions speculation, kept so nothing depends on guessing a counter's name.
+
+The two limit lines are reported for these workloads as well. Run each
+inference engine with speculation on and off on the same workload, seed and
+sampling, and compare `decode_tokens_s` between the two.
+
 Before any exclusive live test, capture exact original configuration privately,
 verify an independent external restoration watchdog, and reserve recovery time.
 The deployment launcher supervises vLLM: killing its model child stops all

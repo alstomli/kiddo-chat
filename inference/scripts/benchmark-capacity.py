@@ -27,6 +27,8 @@ import aiohttp
 WORKLOADS = {"short": (512, 128), "medium": (2048, 256), "long": (8192, 512)}
 # Multi-turn conversations: approximate first/later user and stand-in assistant lengths, exact forced output.
 MULTITURN = {"first_user": 1024, "later_user": 256, "assistant": 128, "output": 128}
+# Real-text workloads: ordinary English prompts, natural stop, value is the output-token cap.
+REAL_TEXT = {"chat": 512, "code": 512, "summary": 512}
 ENGINES = {"vllm": "vllm:", "hyperflare": "flare_"}
 LIMIT_LINES = {"a": (5, .1), "b": (10, .2)}
 METRICS = ("num_requests_running", "num_requests_waiting", "kv_cache_usage_perc",
@@ -59,9 +61,13 @@ class Config:
     cache_namespace: str = "auto"
     engine: str = "vllm"
     turns: int = 6
+    temperature: float = 0
+    top_p: float = 1
+    top_k: int = 0
 
     def validate(self):
-        for key in ("duration", "wall_seconds", "request_deadline", "arrival_rate", "metrics_interval"):
+        for key in ("duration", "wall_seconds", "request_deadline", "arrival_rate", "metrics_interval",
+                    "temperature", "top_p"):
             if not math.isfinite(getattr(self, key)):
                 raise ValueError("Timing and rate values must be finite")
         if self.metrics_interval < .05:
@@ -73,7 +79,11 @@ class Config:
             raise ValueError("Target must be a credential-free loopback origin")
         if self.engine not in ENGINES or not 1 <= self.turns <= 32:
             raise ValueError("Invalid inference engine or turn count")
-        if self.workload not in (*WORKLOADS, "mixed", "multiturn") or not 1 <= self.concurrency <= 1024:
+        if not 0 <= self.temperature <= 2 or not 0 < self.top_p <= 1 or self.top_k < 0:
+            raise ValueError("Invalid sampling settings")
+        if self.workload in REAL_TEXT and (self.force_length or self.arrival_rate):
+            raise ValueError("Real-text workloads stop naturally (--natural-stop) and run closed-loop")
+        if self.workload not in (*WORKLOADS, *REAL_TEXT, "mixed", "multiturn") or not 1 <= self.concurrency <= 1024:
             raise ValueError("Invalid workload or concurrency (hard maximum 1024)")
         if not 1 <= self.max_backlog <= 1024 or self.duration <= 0 or self.wall_seconds <= 0:
             raise ValueError("Invalid queue or stage duration")
@@ -85,7 +95,8 @@ class Config:
             raise ValueError("The multiturn workload and scenario kind go together")
         if self.workload == "multiturn" and (self.arrival_rate or not self.force_length):
             raise ValueError("Multi-turn runs are closed-loop and forced-length")
-        if self.scenario_kind not in ("capacity", "warmup", "natural_stop", "stagger", "sustained", "tuning", "multiturn"):
+        if self.scenario_kind not in ("capacity", "warmup", "natural_stop", "stagger", "sustained", "tuning",
+                                      "multiturn", "speculation"):
             raise ValueError("Invalid scenario kind")
 
 
@@ -149,6 +160,25 @@ class Prompts:
                 ids = prefix_ids + body[:body_length] + suffix_ids
                 assert len(ids) == length and ids[-len(suffix_ids):] == suffix_ids
                 corpus.append((ids, output))
+            self.items[name] = corpus
+        for name, output in REAL_TEXT.items():
+            if name not in workloads:
+                continue
+            import benchmark_real_text as real
+            # A string seed keeps each workload's choices independent of the others.
+            pick = random.Random(f"{seed}/{name}")
+            corpus = []
+            for _ in range(size):
+                if name == "chat":
+                    text = pick.choice(real.CHAT_QUESTIONS).format(topic=pick.choice(real.CHAT_TOPICS))
+                elif name == "code":
+                    text = pick.choice(real.CODE_REQUESTS).format(task=pick.choice(real.CODE_TASKS))
+                else:
+                    notes = pick.sample(real.SUMMARY_PARAGRAPHS, real.SUMMARY_PARAGRAPH_COUNT)
+                    text = pick.choice(real.SUMMARY_REQUESTS) + "\n\n" + "\n\n".join(notes)
+                rendered = tokenizer.apply_chat_template([{"role":"user", "content":text}], tokenize=False,
+                                                         add_generation_prompt=True, enable_thinking=False)
+                corpus.append((tokenizer.encode(rendered, add_special_tokens=False), output))
             self.items[name] = corpus
         if "multiturn" in workloads:
             # Each turn re-sends the whole conversation, as a chat client does. The
@@ -221,6 +251,22 @@ def aggregate(config, records, elapsed, peak_outstanding=0, peak_backlog=0, stop
     for key in ("ttft_s", "e2e_s", "avg_tpot_s", "client_wait_s", "dispatch_lag_s", "chunk_gap_p95_s", "chunk_gap_max_s"):
         values = [r[key] for r in good if r.get(key) is not None]
         result[key] = {"p50": percentile(values, 50), "p95": percentile(values, 95), "p99": percentile(values, 99)}
+    speeds = [r["decode_tokens_s"] for r in good if r.get("decode_tokens_s") is not None]
+    result["decode_tokens_s"] = {"p5": percentile(speeds, 5), "p50": percentile(speeds, 50), "p95": percentile(speeds, 95)}
+    lengths = [r["completion_tokens"] for r in good if r.get("completion_tokens") is not None]
+    result["completion_tokens"] = {"p50": percentile(lengths, 50), "p95": percentile(lengths, 95)}
+    result["finish_reasons"] = {}
+    for r in good:
+        if r.get("finish_reason"):
+            result["finish_reasons"][r["finish_reason"]] = result["finish_reasons"].get(r["finish_reason"], 0) + 1
+    # Draft acceptance as each request reported it (Hyperflare's timings); None when no request did.
+    drafted = [r for r in good if r.get("draft_tokens")]
+    result["speculation"] = None
+    if drafted:
+        offered, kept = sum(r["draft_tokens"] for r in drafted), sum(r["accepted_draft_tokens"] for r in drafted)
+        result["speculation"] = {"source": "request timings", "requests_reporting": len(drafted),
+                                 "draft_tokens": offered, "accepted_draft_tokens": kept, "acceptance_rate": kept / offered}
+    natural = config.workload in REAL_TEXT
     result["chat_slo_pass"] = (stopped is None and config.scenario_kind == "capacity" and config.force_length
                                and not config.arrival_rate and len(records) >= 100 and result["success_rate"] >= .99
                                and result["ttft_s"]["p95"] is not None and result["ttft_s"]["p95"] <= 5
@@ -229,7 +275,8 @@ def aggregate(config, records, elapsed, peak_outstanding=0, peak_backlog=0, stop
     # Limit lines: p95 TTFT and approximate p95 TPOT ceilings, success at least 99%.
     for line, (ttft, tpot) in LIMIT_LINES.items():
         result[f"limit_line_{line}_pass"] = bool(
-            stopped is None and config.force_length and not config.arrival_rate and result["success_rate"] >= .99
+            stopped is None and (config.force_length or natural) and not config.arrival_rate
+            and result["success_rate"] >= .99
             and result["ttft_s"]["p95"] is not None and result["ttft_s"]["p95"] <= ttft
             and result["avg_tpot_s"]["p95"] is not None and result["avg_tpot_s"]["p95"] <= tpot)
     by_workload = {}
@@ -250,11 +297,24 @@ def aggregate(config, records, elapsed, peak_outstanding=0, peak_backlog=0, stop
     return result
 
 
+def speculation_from_counters(first, last):
+    """Change in every engine counter whose name mentions speculation, and vLLM's acceptance from them."""
+    deltas = {name: last[name] - first[name] for name in sorted(last)
+              if name in first and "spec" in name.lower() and last[name] != first[name]}
+    def total(ending):
+        return sum(v for name, v in deltas.items()
+                   if name.split("{", 1)[0].removesuffix("_total").endswith(ending))
+    offered, kept = total("spec_decode_num_draft_tokens"), total("spec_decode_num_accepted_tokens")
+    summary = ({"source": "engine counters", "draft_tokens": offered, "accepted_draft_tokens": kept,
+                "acceptance_rate": kept / offered} if offered > 0 else None)
+    return deltas, summary
+
+
 def completed_scenario_matches(summary, expected, cache_namespace):
     """Reuse only complete, successful evidence from the exact same experiment."""
     keys = ("model", "workload", "concurrency", "duration", "request_deadline", "max_requests",
             "arrival_rate", "max_backlog", "seed", "force_length", "max_num_seqs",
-            "max_num_batched_tokens", "runtime_fingerprint", "scenario_kind", "engine", "turns")
+            "max_num_batched_tokens", "runtime_fingerprint", "scenario_kind", "engine", "turns", "temperature", "top_p", "top_k")
     previous = summary.get("config", {})
     return (all(previous.get(key) == getattr(expected, key) for key in keys)
             and summary.get("all_outcomes_accounted") is True and not summary.get("stopped")
@@ -276,6 +336,7 @@ class Runner:
         self.rng = random.Random(config.seed)
         self.cache_namespace = uuid.uuid4().hex if config.cache_namespace == "auto" else config.cache_namespace
         self.arrival_schedule = arrival_schedule
+        self.metric_first = self.metric_last = None
         if arrival_schedule is not None:
             if not config.arrival_rate or not arrival_schedule:
                 raise ValueError('A frozen arrival replay requires an open-loop case')
@@ -315,7 +376,7 @@ class Runner:
         scheduled = self.started + row["scheduled_s"]
         deadline = scheduled + self.config.request_deadline
         first = last = None
-        gaps, usage, finished, done = [], None, False, False
+        gaps, usage, timings, finished, done = [], None, None, False, False
         try:
             async with asyncio.timeout_at(deadline):
                 if row["workload"] == "multiturn":
@@ -332,9 +393,13 @@ class Runner:
                 row.update(observed_completion_tokens=None, observed_prompt_tokens=None,
                            output_token_accounting='unknown_censored_until_usage')
                 payload = {"model": self.config.model, "prompt": ids, "max_tokens": output,
-                           "temperature": 0, "seed": self.config.seed + row["id"], "stream": True,
+                           "temperature": self.config.temperature, "seed": self.config.seed + row["id"], "stream": True,
                            "stream_options": {"include_usage": True}, "ignore_eos": self.config.force_length,
                            "cache_salt": hashlib.sha256(f"{self.cache_namespace}/{self.config.seed}/{self.config.name}/{salt}".encode()).hexdigest()}
+                if self.config.top_p < 1:
+                    payload["top_p"] = self.config.top_p
+                if self.config.top_k:
+                    payload["top_k"] = self.config.top_k
                 if self.config.force_length and self.config.engine == "vllm":
                     # Hyperflare has no min_tokens; ignore_eos with max_tokens already fixes the length.
                     payload["min_tokens"] = output
@@ -360,6 +425,8 @@ class Runner:
                                     return
                                 if event.get("usage"):
                                     usage = event["usage"]
+                                if isinstance(event.get("timings"), dict):
+                                    timings = event["timings"]
                                 for choice in event.get("choices", []):
                                     if choice.get("finish_reason"):
                                         finished = choice["finish_reason"] in ("stop", "length")
@@ -384,6 +451,8 @@ class Runner:
                 if row["prompt_tokens"] != len(ids) or (self.config.force_length and row["completion_tokens"] != output):
                     row["outcome"] = "token_count_mismatch"
                     return
+                if timings and type(timings.get("draft_n")) is int and type(timings.get("draft_n_accepted")) is int:
+                    row.update(draft_tokens=timings["draft_n"], accepted_draft_tokens=timings["draft_n_accepted"])
                 row["outcome"] = "success"
         except TimeoutError:
             row["outcome"] = "deadline"
@@ -409,6 +478,7 @@ class Runner:
             row["engine_ttft_s"] = first - self.started - row["submitted_s"] if first is not None else None
             row["avg_tpot_s"] = ((last - first) / (row["completion_tokens"] - 1)
                                  if first is not None and last is not None and row.get("completion_tokens", 0) > 1 else None)
+            row["decode_tokens_s"] = 1 / row["avg_tpot_s"] if row["avg_tpot_s"] else None
             row["chunk_count"] = len(gaps) + (1 if first is not None else 0)
             row["chunk_gap_p95_s"] = percentile(gaps, 95)
             row["chunk_gap_max_s"] = max(gaps, default=None)
@@ -445,6 +515,9 @@ class Runner:
                                     sample.setdefault('prometheus', {})[parts[0]] = number
                             if name in METRICS:
                                 sample[name] = sample.get(name, 0) + float(parts[1])
+                        if "prometheus" in sample:
+                            self.metric_first = self.metric_first or sample["prometheus"]
+                            self.metric_last = sample["prometheus"]
                 if Path("/proc/stat").exists():
                     cpu = [int(v) for v in Path("/proc/stat").read_text().splitlines()[0].split()[1:]]
                     if previous_cpu:
@@ -618,8 +691,13 @@ class Runner:
             result['frozen_arrival_replay'] = self.arrival_schedule is not None
             result['planned_arrivals'] = len(self.arrival_schedule) if self.arrival_schedule is not None else None
             result['arrival_replay_complete'] = (self.arrival_schedule is None or self.next_id == len(self.arrival_schedule))
+            if self.metric_first is not None:
+                result["speculation_counters"], counted = speculation_from_counters(self.metric_first, self.metric_last)
+                result["speculation"] = result["speculation"] or counted
             result["cache_isolation"] = ("unique session/scenario/conversation prefix-cache salts; turns of one conversation share a salt"
                                          if self.config.workload == "multiturn" else
+                                         "unique session/scenario/request prefix-cache salts; real-text prompts can repeat, so the salt alone isolates them"
+                                         if self.config.workload in REAL_TEXT else
                                          "unique session/scenario/request prefix-cache salts plus unique early prompt prefixes")
             result["cache_namespace"] = self.cache_namespace
             result["all_outcomes_accounted"] = self.next_id == len(self.records)
@@ -720,7 +798,8 @@ def parser():
         elif type(field.default) is bool:
             p.add_argument("--" + key.replace("_", "-"), action=argparse.BooleanOptionalAction, default=field.default)
         else:
-            kind = float if key in ("duration", "wall_seconds", "request_deadline", "arrival_rate", "metrics_interval") else type(field.default)
+            kind = float if key in ("duration", "wall_seconds", "request_deadline", "arrival_rate", "metrics_interval",
+                                    "temperature", "top_p") else type(field.default)
             p.add_argument("--" + key.replace("_", "-"), type=kind, default=field.default)
     return p
 

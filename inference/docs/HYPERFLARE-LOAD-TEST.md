@@ -236,8 +236,8 @@ Both held their speed and their memory for the whole run.
 - **Synthetic prompts of random words**, with forced output length. Nothing
   here says anything about answer quality.
 - **Not tested:** image requests, conversations near the context limit, the
-  chat gateway in front of either engine, and speculation (MTP on Hyperflare,
-  DFlash2 on vLLM).
+  chat gateway in front of either engine, and speculation (DFlash2 on Hyperflare,
+  MTP on vLLM).
 - **Production differs from this vLLM setup** at least in `MAX_NUM_SEQS` (6
   there) and in using the 4-bit base. Whether production sets
   `CUDA_DECODE_GRAPHS` was not checked.
