@@ -237,7 +237,8 @@ Both held their speed and their memory for the whole run.
   here says anything about answer quality.
 - **Not tested:** image requests, conversations near the context limit, the
   chat gateway in front of either engine, and speculation (DFlash2 on Hyperflare,
-  MTP on vLLM).
+  MTP on vLLM). Speculation was tested later: see the
+  [speculative decoding test](HYPERFLARE-SPECULATION-TEST.md).
 - **Production differs from this vLLM setup** at least in `MAX_NUM_SEQS` (6
   there) and in using the 4-bit base. Whether production sets
   `CUDA_DECODE_GRAPHS` was not checked.
